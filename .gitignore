@@ -6,3 +6,4 @@ public/data/*.tif
 public/data/buildings.geojson
 .DS_Store
 __pycache__
+.venv

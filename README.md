@@ -11,6 +11,7 @@ requests and colored on the GPU, so no tile server is needed.
 ## Running
 
     npm install
+    brew install gdal        # once: the GDAL library that the Python bindings compile against
     npm run prepare-data     # once: elevation, buildings, model runs, COGs and the catalog (about an hour)
     npm run dev              # http://localhost:5173
 
@@ -156,24 +157,27 @@ for each scenario, and the frames as bands of a second COG.
 
 ### Running it
 
-`npm run prepare-data` (that is, `python3 scripts/prepare.py`) compiles the simulator if needed, downloads the
+`npm run prepare-data` (that is, `uv run scripts/prepare.py`) compiles the simulator if needed, downloads the
 inputs, builds the grids, runs every scenario, writes the COGs and updates `public/data/scenarios.json`. It needs
-Python 3 with NumPy and GDAL's Python bindings, Julia (or a C compiler) and network access. Each step is skipped when
+[uv](https://docs.astral.sh/uv/), GDAL (`brew install gdal`), Julia (or a C compiler) and network access. uv makes a
+`.venv` with NumPy and GDAL's Python bindings from `pyproject.toml` on the first run. The bindings compile against the
+installed GDAL and must match its version, so after `brew upgrade gdal` set the `gdal==` pin in `pyproject.toml` to
+`gdal-config --version` and run `uv sync`. Each step is skipped when
 its output exists. Runs go in parallel; with Julia each run also uses its share of the cores as threads.
 
-    python3 scripts/prepare.py --jobs 8               # every scenario, 8 runs at once
-    python3 scripts/prepare.py --only=2080            # scenarios whose id contains "2080"
-    python3 scripts/prepare.py --only=pluvial --force # run again, ignoring earlier results
-    python3 scripts/prepare.py --keep-inputs          # also keep each run's grids, to run the simulator by hand
+    uv run scripts/prepare.py --jobs 8               # every scenario, 8 runs at once
+    uv run scripts/prepare.py --only=2080            # scenarios whose id contains "2080"
+    uv run scripts/prepare.py --only=pluvial --force # run again, ignoring earlier results
+    uv run scripts/prepare.py --keep-inputs          # also keep each run's grids, to run the simulator by hand
 
 To change one scenario, keep its inputs, edit its config, run the simulator, and rebuild the COGs (the run's results
 exist, so `prepare.py` reuses them):
 
-    python3 scripts/prepare.py --keep-inputs --only=nyc-pluvial-current
+    uv run scripts/prepare.py --keep-inputs --only=nyc-pluvial-current
     $EDITOR data-raw/runs/nyc-pluvial-current.cfg     # for example: manning 0.02, or another rain file
     julia --threads=auto scripts/flood-sim.jl data-raw/runs/nyc-pluvial-current.cfg
     # or: cc -O3 -o scripts/flood-sim scripts/flood-sim.c -lm && scripts/flood-sim data-raw/runs/nyc-pluvial-current.cfg
-    python3 scripts/prepare.py --only=nyc-pluvial-current
+    uv run scripts/prepare.py --only=nyc-pluvial-current
 
 The simulator also runs on its own. This makes a 1 km × 500 m beach that rises 1 m every 100 m, with a building on it,
 and raises the sea to 2 m over an hour; it runs in about a second:
@@ -192,7 +196,7 @@ open('toy.cfg', 'w').write('nx 200\nny 100\ndx 5\ndem toy.dem\nsea toy.sea\nt0 0
 ```
 
     julia scripts/flood-sim.jl toy.cfg               # or scripts/flood-sim toy.cfg
-    python3 -c "import numpy as np; h = np.fromfile('toy.hmax', np.float32).reshape(100, 200); print(h.max(axis=0)[::20].round(2))"
+    uv run python -c "import numpy as np; h = np.fromfile('toy.hmax', np.float32).reshape(100, 200); print(h.max(axis=0)[::20].round(2))"
 
 It prints the deepest water every 100 m from the left edge (`[0. 3. 2.01 1.02 0.04 0. ...]`: open water is reported
 as 0). The flood reaches about 395 m inland, where the ground is just under 2 m.

@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "node --test tests/*.test.mjs",
-    "prepare-data": "python3 scripts/prepare.py"
+    "prepare-data": "uv run scripts/prepare.py"
   },
   "dependencies": {
     "@urban-toolkit/autk-core": "file:../autark/autk-core",
