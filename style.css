@@ -68,4 +68,8 @@ table.values th { text-align: left; font-size: 11px; color: var(--muted); font-w
 #summary td:first-child, #summary th:first-child { text-align: left; }
 #summary .bar { display: flex; height: 10px; border-radius: 2px; overflow: hidden; margin: 4px 0 8px; }
 
+#views .row input { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
+#views .row button { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font-size: 13px; }
+#view-note { margin: 2px 0 6px; }
+
 [hidden] { display: none !important; }

@@ -72,13 +72,14 @@ export class Pane {
     this.map = new AutkMap(canvas, { crs: 'EPSG:3857', showUi: false });
   }
 
-  async init(region: Region, mode: Mode) {
+  /** Start the map at `view`, or at the region's default view. */
+  async init(region: Region, mode: Mode, view?: MapView) {
     await this.map.init();
     if (!this.map.isInitialized) throw new Error('This page needs a browser with WebGPU (a recent Chrome or Edge).');
     this.region = region;
     this.mode = mode;
     const [lon, lat] = region.view.center;
-    this.map.setView({ center: { longitude: lon, latitude: lat }, zoom: region.view.zoom,
+    this.map.setView(view ?? { center: { longitude: lon, latitude: lat }, zoom: region.view.zoom,
       pitch: mode === '3d' ? region.view.pitch : 0, bearing: mode === '3d' ? region.view.bearing : 0 });
     this.map.loadTiles(BASEMAP, { source: TILE_SOURCES.osmLight });
     if (mode === '3d') this.map.loadTerrain({ source: TERRAIN_TILE_SOURCES.awsTerrarium });

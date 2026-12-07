@@ -1,5 +1,7 @@
 // What the page remembers, and the view as a readable URL hash, so a link reproduces it:
 //   #region=nyc&left=coastal.2080.escr&right=coastal.2080&layer=depth&split=1&mode=3d&frame=12
+//    &cam=-73.97750,40.71750,16.20,60.0,29.0&point=-73.97679,40.72368
+// cam is longitude, latitude, zoom, pitch and bearing; point is the inspected location.
 import type { Catalog, Choice, Driver, Region, Variable } from './catalog';
 import type { Mode } from './pane';
 
@@ -18,7 +20,11 @@ export const S = {
   point: null as [number, number] | null,
   pointXY: null as [number, number] | null,
   inspectMode: 'human' as 'human' | 'map',
+  /** The camera, when it has moved from the region's default view (or the URL gave one). */
+  camera: null as Camera | null,
 };
+
+export interface Camera { lon: number; lat: number; zoom: number; pitch: number; bearing: number }
 
 const VARIABLES: Variable[] = ['depth', 'velocity', 'vulnerability'];
 const DRIVERS: Driver[] = ['coastal', 'pluvial', 'compound'];
@@ -41,11 +47,24 @@ export function encodeHash(): string {
   if (S.split) p.set('split', '1');
   p.set('mode', S.mode);
   if (S.frame !== null) p.set('frame', String(S.frame));
-  return p.toString();
+  if (S.camera) {
+    const c = S.camera;
+    p.set('cam', [c.lon.toFixed(5), c.lat.toFixed(5), c.zoom.toFixed(2), c.pitch.toFixed(1), c.bearing.toFixed(1)].join(','));
+  }
+  if (S.point) p.set('point', `${S.point[0].toFixed(5)},${S.point[1].toFixed(5)}`);
+  // Keep commas readable: URLSearchParams escapes them, and the hash does not need it.
+  return p.toString().replaceAll('%2C', ',');
 }
 
-export function writeHash() {
-  history.replaceState(null, '', `#${encodeHash()}`);
+/**
+ * Put the state in the address bar. `push` adds a history entry, so the browser's Back returns to the previous view;
+ * nothing is added when the hash has not changed.
+ */
+export function writeHash(push = false) {
+  const hash = `#${encodeHash()}`;
+  if (hash === location.hash) return;
+  if (push) history.pushState(null, '', hash);
+  else history.replaceState(null, '', hash);
 }
 
 export function decodeHash(hash: string) {
@@ -59,6 +78,23 @@ export function decodeHash(hash: string) {
   S.mode = p.get('mode') === '2d' ? '2d' : '3d';
   const frame = Number(p.get('frame'));
   S.frame = p.has('frame') && Number.isInteger(frame) && frame >= 0 ? frame : null;
+  S.camera = decodeCamera(p.get('cam'));
+  const point = numbers(p.get('point'), 2);
+  S.point = point && Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90 ? [point[0], point[1]] : null;
+  S.pointXY = null;
+}
+
+function numbers(text: string | null, count: number): number[] | null {
+  const values = text?.split(',').map(Number);
+  return values && values.length === count && values.every(Number.isFinite) ? values : null;
+}
+
+export function decodeCamera(text: string | null): Camera | null {
+  const v = numbers(text, 5);
+  if (!v) return null;
+  const [lon, lat, zoom, pitch, bearing] = v as [number, number, number, number, number];
+  if (Math.abs(lon) > 180 || Math.abs(lat) > 85 || zoom < 0 || zoom > 24 || pitch < 0 || pitch > 85) return null;
+  return { lon, lat, zoom, pitch, bearing };
 }
 
 export function readHash() {

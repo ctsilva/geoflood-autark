@@ -20,7 +20,7 @@ function figure(x: number, height: number, ground: number, s: number, color: str
 }
 
 export function humanDepthSvg(depth: number | null): string {
-  const W = 300, H = 190, ground = H - 22;
+  const W = 300, H = 200, ground = H - 32;
   const top = Math.max(2.4, (depth ?? 0) + 0.3);
   const s = (ground - 12) / top;
   const d = depth ?? 0;
@@ -41,7 +41,9 @@ export function humanDepthSvg(depth: number | null): string {
     <line x1="40" x2="${W - 4}" y1="${water}" y2="${water}" stroke="#1b4fa0" stroke-width="1.5"/>
     <text x="${W - 6}" y="${water - 4}" text-anchor="end" style="fill:#1b4fa0;font-weight:600">${d.toFixed(2)} m</text>` : ''}
     <line x1="36" x2="${W - 4}" y1="${ground}" y2="${ground}" stroke="#6d4c41" stroke-width="2"/>
-    <text x="120" y="${H - 6}" text-anchor="middle">Adult 1.8 m: ${over(ADULT)}</text>
-    <text x="226" y="${H - 6}" text-anchor="middle">Child 1.1 m: ${over(CHILD)}</text>
+    <text x="120" y="${H - 18}" text-anchor="middle">Adult, 1.8 m</text>
+    <text x="120" y="${H - 5}" text-anchor="middle">${over(ADULT)}</text>
+    <text x="210" y="${H - 18}" text-anchor="middle">Child, 1.1 m</text>
+    <text x="210" y="${H - 5}" text-anchor="middle">${over(CHILD)}</text>
   </svg>`;
 }

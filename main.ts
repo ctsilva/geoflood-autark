@@ -7,7 +7,9 @@
 //   src/styles.ts   colors and legends per variable
 //   src/human.ts    the human-depth figure of the point card
 //   src/state.ts    what the page remembers, and the view as a URL hash
+//   src/views.ts    views the user saved in the browser
 import { AutkMap, MapRuntimeEvent, TILE_SOURCES } from '@urban-toolkit/autk-map';
+import type { MapView } from '@urban-toolkit/autk-map';
 import type { Geometry } from 'geojson';
 import { DRIVER_LABELS, findScenario, label, loadCatalog, options, slrLabel } from './src/catalog';
 import type { Choice, Driver, Scenario, Variable } from './src/catalog';
@@ -15,17 +17,24 @@ import { Pane, cogSource } from './src/pane';
 import type { Mode } from './src/pane';
 import { CLASSES, colorStyle, legendHtml } from './src/styles';
 import { humanDepthSvg } from './src/human';
-import { S, readHash, writeHash } from './src/state';
+import { S, encodeHash, readHash, writeHash } from './src/state';
+import type { Camera } from './src/state';
+import { deleteView, saveView, savedViews } from './src/views';
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const VARIABLES: [Variable, string][] = [['depth', 'Depth'], ['velocity', 'Velocity'], ['vulnerability', 'Vulnerability']];
 const MODES: [Mode, string][] = [['3d', '3D'], ['2d', '2D']];
 const FRAME_MS = 700;
+/** How long the camera must rest before its position becomes a history entry. */
+const CAMERA_SETTLE_MS = 700;
 
 let left: Pane;
 let right: Pane | null = null;
 let overview: AutkMap | null = null;
 let timer: number | null = null;
+/** False until the first view is shown: the start replaces the history entry instead of adding one. */
+let started = false;
+let cameraTimer: number | undefined;
 
 function setStatus(text: string, error = false) {
   const el = $('#status');
@@ -94,6 +103,35 @@ let renderInspectMode = () => {};
 
 // ---------- the maps ----------
 
+/** Write the state to the URL (see writeHash), and show in the Views menu whether it is a figure or saved view. */
+function commitHash(push = false) {
+  writeHash(push);
+  renderViewList(viewMatching(location.hash));
+}
+
+const toView = (c: Camera): MapView => ({ center: { longitude: c.lon, latitude: c.lat }, zoom: c.zoom, pitch: c.pitch, bearing: c.bearing });
+const toCamera = (v: MapView): Camera => ({ lon: v.center.longitude, lat: v.center.latitude, zoom: v.zoom, pitch: v.pitch ?? 0, bearing: v.bearing ?? 0 });
+
+function defaultView(): MapView {
+  const v = S.region!.view;
+  return { center: { longitude: v.center[0], latitude: v.center[1] }, zoom: v.zoom,
+    pitch: S.mode === '3d' ? v.pitch : 0, bearing: S.mode === '3d' ? v.bearing : 0 };
+}
+
+/** Remember where the camera is; once it rests, the position becomes a history entry (Back returns to it). */
+function cameraMoved(view: MapView | null = left.getView()) {
+  if (!view) return;
+  S.camera = toCamera(view);
+  window.clearTimeout(cameraTimer);
+  cameraTimer = window.setTimeout(() => commitHash(true), CAMERA_SETTLE_MS);
+}
+
+/** Show the same camera in both panes. */
+function setCamera(view: MapView) {
+  left.setView(view);
+  right?.setView(view);
+}
+
 async function ensureRight() {
   if (right) return right;
   const pane = $('#pane-right');
@@ -104,7 +142,7 @@ async function ensureRight() {
   if (view) right.setView(view);
   // Each camera follows the other's user navigation.
   left.onUserView(v => right?.setView(v));
-  right.onUserView(v => left.setView(v));
+  right.onUserView(v => { left.setView(v); cameraMoved(v); });
   right.map.events.on(MapRuntimeEvent.POINTER_CLICK, ({ x, y }) => void inspect(right!, x, y));
   return right;
 }
@@ -143,7 +181,8 @@ async function update() {
   renderFrameLabel();
   $('#legend').innerHTML = legendHtml(S.frame !== null ? 'depth' : S.variable, S.frame !== null ? 'Flood depth at this time' : undefined);
   renderSummary();
-  writeHash();
+  commitHash(started);
+  started = true;
   setStatus(S.split ? '' : label(a));
   try {
     await Promise.all(tasks);
@@ -211,6 +250,7 @@ function stopAnimation(render = true) {
 async function inspectLonLat(lon: number, lat: number) {
   S.point = [lon, lat];
   S.pointXY = null;
+  commitHash(true);
   await reinspect();
 }
 
@@ -219,7 +259,15 @@ async function inspect(pane: Pane, x: number, y: number) {
   if (!point) return;
   S.point = point;
   S.pointXY = [x, y];
+  commitHash(true);
   await reinspect();
+}
+
+/** Forget the inspected point (a view without one was opened). */
+function clearInspect() {
+  for (const p of [left, right]) p?.map.setGeometryHighlight(null);
+  $('#inspect-hint').hidden = false;
+  $('#inspect-body').hidden = true;
 }
 
 async function reinspect() {
@@ -302,6 +350,90 @@ function renderSummary() {
   }).join('');
 }
 
+// ---------- views: the URL, the browser history, saved views and the paper's figures ----------
+
+let appliedHash = '';
+
+/** Show what the URL hash describes: on Back and Forward, and when a saved view or figure is chosen. */
+async function applyHash() {
+  if (location.hash === appliedHash || location.hash === `#${encodeHash()}`) return;
+  appliedHash = location.hash;
+  window.clearTimeout(cameraTimer);
+  stopAnimation(false);
+  readHash();
+  $<HTMLInputElement>('#split').checked = S.split;
+  left.setMode(S.mode);
+  right?.setMode(S.mode);
+  setCamera(S.camera ? toView(S.camera) : defaultView());
+  if (!S.point) clearInspect();
+  started = false; // the hash is already in the history: rewrite it in place, do not add an entry
+  await update();
+  // The right pane may have opened now; it starts from the left camera.
+  if (S.camera) right?.setView(toView(S.camera));
+  renderViewList(viewMatching(location.hash));
+}
+
+/** The figure or saved view whose hash is `hash`, as a menu value, or '' for none. */
+function viewMatching(hash: string): string {
+  const same = (h: string) => (h.startsWith('#') ? h : `#${h}`) === hash;
+  const figure = (S.region!.figures ?? []).findIndex(f => same(f.hash));
+  if (figure >= 0) return `figure:${figure}`;
+  const saved = savedViews(S.region!.id).find(v => same(v.hash));
+  return saved ? `saved:${saved.name}` : '';
+}
+
+function renderViewList(selected = '') {
+  const select = $<HTMLSelectElement>('#view-list');
+  const figures = S.region!.figures ?? [];
+  const saved = savedViews(S.region!.id);
+  const group = (label: string, items: { label: string; value: string }[]) => {
+    const g = document.createElement('optgroup');
+    g.label = label;
+    g.append(...items.map(i => new Option(i.label, i.value, false, i.value === selected)));
+    return g;
+  };
+  select.replaceChildren(new Option('Choose a view...', ''),
+    ...(figures.length ? [group('Figures of the GeoFlood Studio paper', figures.map((f, i) => ({ label: f.label, value: `figure:${i}` })))] : []),
+    ...(saved.length ? [group('Saved in this browser', saved.map(v => ({ label: v.name, value: `saved:${v.name}` })))] : []));
+  select.value = selected;
+  const figure = selected.startsWith('figure:') ? figures[Number(selected.slice(7))] : null;
+  $('#view-note').textContent = figure?.note ?? '';
+  $('#view-note').hidden = !figure;
+  $('#delete-view').hidden = !selected.startsWith('saved:');
+}
+
+function wireViews() {
+  renderViewList(viewMatching(location.hash));
+  $('#view-list').addEventListener('change', e => {
+    const value = (e.target as HTMLSelectElement).value;
+    renderViewList(value);
+    const hash = value.startsWith('figure:') ? S.region!.figures?.[Number(value.slice(7))]?.hash
+      : value.startsWith('saved:') ? savedViews(S.region!.id).find(v => v.name === value.slice(6))?.hash : undefined;
+    if (!hash) return;
+    history.pushState(null, '', hash.startsWith('#') ? hash : `#${hash}`);
+    void applyHash();
+  });
+  $('#save-view').addEventListener('click', () => {
+    const input = $<HTMLInputElement>('#view-name');
+    const name = input.value.trim() || `View ${savedViews(S.region!.id).length + 1}`;
+    cameraMoved();
+    window.clearTimeout(cameraTimer);
+    commitHash(true);
+    saveView(S.region!.id, { name, hash: `#${encodeHash()}` });
+    input.value = '';
+    renderViewList(`saved:${name}`);
+  });
+  $('#view-name').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') $('#save-view').click(); });
+  $('#delete-view').addEventListener('click', () => {
+    const value = $<HTMLSelectElement>('#view-list').value;
+    if (!value.startsWith('saved:')) return;
+    deleteView(S.region!.id, value.slice(6));
+    renderViewList();
+  });
+  window.addEventListener('popstate', () => void applyHash());
+  window.addEventListener('hashchange', () => void applyHash());
+}
+
 // ---------- start ----------
 
 async function main() {
@@ -327,7 +459,7 @@ async function main() {
     left.setMode(S.mode);
     right?.setMode(S.mode);
     renderMode();
-    writeHash();
+    cameraMoved();
   });
   renderInspectMode = segmented($('#inspect-mode'), [['human', 'Human depth'], ['map', '2D map']], () => S.inspectMode, id => {
     S.inspectMode = id as 'human' | 'map';
@@ -349,15 +481,14 @@ async function main() {
       pitch: view?.pitch ?? 0, bearing: view?.bearing ?? 0 }, { duration: 1200 }).then(() => {
       const v = left.getView();
       if (v) right?.setView(v);
+      cameraMoved(v);
     });
     (e.target as HTMLSelectElement).value = '';
   });
   $('#reset-view').addEventListener('click', () => {
-    const [lon, lat] = S.region!.view.center;
-    const view = { center: { longitude: lon, latitude: lat }, zoom: S.region!.view.zoom,
-      pitch: S.mode === '3d' ? S.region!.view.pitch : 0, bearing: S.mode === '3d' ? S.region!.view.bearing : 0 };
-    left.setView(view);
-    right?.setView(view);
+    setCamera(defaultView());
+    S.camera = null;
+    commitHash(true);
   });
   $('#animate').addEventListener('click', () => { if (timer === null) play(); });
   $('#play').addEventListener('click', () => { if (timer === null) play(); else stopAnimation(); });
@@ -375,10 +506,15 @@ async function main() {
   });
 
   left = new Pane($<HTMLCanvasElement>('#pane-left canvas'));
-  await left.init(S.region, S.mode);
+  await left.init(S.region, S.mode, S.camera ? toView(S.camera) : undefined);
+  left.onUserView(v => cameraMoved(v));
   left.map.events.on(MapRuntimeEvent.POINTER_CLICK, ({ x, y }) => void inspect(left, x, y));
   left.map.events.on(MapRuntimeEvent.LAYER_ERROR, ({ layerId, message }) => setStatus(`${layerId}: ${message}`, true));
+  appliedHash = location.hash;
+  wireViews();
   await update();
+  if (S.camera) right?.setView(toView(S.camera));
+  appliedHash = location.hash;
   Object.assign(window, { geoflood: { S, inspectLonLat, panes: () => [left, right] } });
 }
 

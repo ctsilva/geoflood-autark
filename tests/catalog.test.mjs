@@ -10,6 +10,7 @@ const frames = await server.ssrLoadModule('/src/frames.ts');
 const state = await server.ssrLoadModule('/src/state.ts');
 const styles = await server.ssrLoadModule('/src/styles.ts');
 const { humanDepthSvg } = await server.ssrLoadModule('/src/human.ts');
+const views = await server.ssrLoadModule('/src/views.ts');
 
 const scenario = (driver, slr, escr) => ({ id: `${driver}-${slr}${escr ? '-escr' : ''}`, driver, slr, escr, file: 'x.tif' });
 const region = {
@@ -66,9 +67,9 @@ test('each variable reads its own band and the classes step at their boundaries'
 });
 
 test('the human depth figure says where the water reaches', () => {
-  assert.match(humanDepthSvg(0.4), /Adult 1.8 m: below the knees/);
-  assert.match(humanDepthSvg(0.4), /Child 1.1 m: above the knees/);
-  assert.match(humanDepthSvg(1.5), /Child 1.1 m: over the head/);
+  assert.match(humanDepthSvg(0.4), /Adult, 1\.8 m<\/text>\s*<text[^>]*>below the knees</);
+  assert.match(humanDepthSvg(0.4), /Child, 1\.1 m<\/text>\s*<text[^>]*>above the knees</);
+  assert.match(humanDepthSvg(1.5), /Child, 1\.1 m<\/text>\s*<text[^>]*>over the head</);
   assert.match(humanDepthSvg(null), /dry/);
 });
 
@@ -76,4 +77,57 @@ test('frames are read in chunks, the last one shorter', () => {
   assert.deepEqual(frames.frameChunk(0, 49), { bands: [0, 1, 2, 3, 4, 5], index: 0 });
   assert.deepEqual(frames.frameChunk(13, 49), { bands: [12, 13, 14, 15, 16, 17], index: 1 });
   assert.deepEqual(frames.frameChunk(48, 49), { bands: [48], index: 0 });
+});
+
+test('the camera and the inspected point round-trip through the URL hash', () => {
+  const { S, encodeHash, decodeHash } = state;
+  Object.assign(S, { region, left: { driver: 'coastal', slr: 'current', escr: false }, split: false, frame: null, mode: '3d',
+    camera: { lon: -73.977501, lat: 40.7175, zoom: 16.2, pitch: 55, bearing: -29 }, point: [-74.00802, 40.7172] });
+  const hash = encodeHash();
+  assert.match(hash, /&cam=-73\.97750,40\.71750,16\.20,55\.0,-29\.0&point=-74\.00802,40\.71720$/);
+  Object.assign(S, { camera: null, point: null });
+  decodeHash(`#${hash}`);
+  assert.deepEqual(S.camera, { lon: -73.9775, lat: 40.7175, zoom: 16.2, pitch: 55, bearing: -29 });
+  assert.deepEqual(S.point, [-74.00802, 40.7172]);
+  decodeHash('#left=coastal.current');
+  assert.equal(S.camera, null, 'a hash without a camera means the default view');
+  assert.equal(S.point, null);
+});
+
+test('a malformed camera is ignored', () => {
+  for (const text of ['1,2,3', '-74,40,16,95,0', '-74,95,16,50,0', 'a,b,c,d,e', '-74,40,16,50,0,9']) {
+    assert.equal(state.decodeCamera(text), null, text);
+  }
+});
+
+test('saved views are kept per region, replaced by name and deleted', () => {
+  const data = new Map();
+  const store = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
+  assert.deepEqual(views.savedViews('nyc', store), []);
+  views.saveView('nyc', { name: 'Baruch', hash: '#a' }, store);
+  views.saveView('nyc', { name: 'Con Ed', hash: '#b' }, store);
+  views.saveView('miami', { name: 'Beach', hash: '#c' }, store);
+  assert.deepEqual(views.saveView('nyc', { name: 'Baruch', hash: '#d' }, store).map(v => [v.name, v.hash]), [['Con Ed', '#b'], ['Baruch', '#d']]);
+  assert.deepEqual(views.deleteView('nyc', 'Con Ed', store).map(v => v.name), ['Baruch']);
+  assert.deepEqual(views.savedViews('miami', store).map(v => v.name), ['Beach']);
+  data.set('geoflood.views', 'not json');
+  assert.deepEqual(views.savedViews('nyc', store), [], 'a damaged store reads as empty');
+});
+
+test('every figure view of the catalog opens an existing scenario with a camera', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const cat = JSON.parse(await readFile(new URL('../public/data/scenarios.json', import.meta.url), 'utf8'));
+  const nyc = cat.regions[0];
+  assert.ok(nyc.figures.length >= 8);
+  const { S, decodeHash, encodeHash } = state;
+  S.region = nyc;
+  for (const figure of nyc.figures) {
+    decodeHash(figure.hash);
+    assert.ok(S.camera, figure.label);
+    for (const choice of S.split ? [S.left, S.right] : [S.left]) {
+      const found = catalog.findScenario(nyc, choice);
+      assert.deepEqual([found.driver, found.slr, found.escr], [choice.driver, choice.slr, choice.escr], figure.label);
+    }
+    assert.equal(`#${encodeHash()}`, figure.hash, `${figure.label} is written as the viewer writes it`);
+  }
 });

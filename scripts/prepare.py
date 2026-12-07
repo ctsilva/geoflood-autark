@@ -287,11 +287,15 @@ def initial_depth(z, sea, buildings, level):
     return np.where(wet & ~sea, eta0 - z, 0).astype(np.float32)
 
 
+KEEP_INPUTS = False
+
+
 def run(name, z, sea, level, rain=None, sink=0.0, frames=False, buildings=None):
     work = RAW / 'runs'
     work.mkdir(exist_ok=True)
     prefix = work / name
-    if (work / f'{name}.hmax').exists() and (not frames or (work / f'{name}.frames').exists()):
+    done = (work / f'{name}.hmax').exists() and (not frames or (work / f'{name}.frames').exists())
+    if done and not KEEP_INPUTS:
         return prefix
     ny, nx = z.shape
     z.astype(np.float32).tofile(work / f'{name}.dem')
@@ -305,10 +309,13 @@ def run(name, z, sea, level, rain=None, sink=0.0, frames=False, buildings=None):
         (work / f'{name}.rain').write_text(rain)
         cfg += [f'rain {prefix}.rain', f'sink {sink}']
     (work / f'{name}.cfg').write_text('\n'.join(cfg) + '\n')
+    if done:
+        return prefix   # only the inputs were asked for
     log('running', name)
     subprocess.run([str(SIM), str(work / f'{name}.cfg')], check=True)
-    for ext in ('dem', 'sea', 'roof', 'init'):
-        (work / f'{name}.{ext}').unlink()
+    if not KEEP_INPUTS:
+        for ext in ('dem', 'sea', 'roof', 'init'):
+            (work / f'{name}.{ext}').unlink()
     return prefix
 
 
@@ -355,6 +362,61 @@ def frame_products(name, prefix, ny, nx, sea):
     return path.name, count
 
 
+def figure_hash(left, layer='depth', cam=(), right=None, point=None):
+    """A view as the viewer writes it in the URL (see src/state.ts): scenarios, layer, camera and inspected point."""
+    parts = ['region=nyc', f'left={left}'] + ([f'right={right}'] if right else []) + [f'layer={layer}']
+    parts += (['split=1'] if right else []) + ['mode=3d']
+    lon, lat, zoom, pitch, bearing = cam
+    parts.append(f'cam={lon:.5f},{lat:.5f},{zoom:.2f},{pitch:.1f},{bearing:.1f}')
+    if point:
+        parts.append(f'point={point[0]:.5f},{point[1]:.5f}')
+    return '#' + '&'.join(parts)
+
+
+# Views that recreate the NYC figures of the GeoFlood Studio paper, as far as these open-data runs allow: the same
+# places, scenarios and layers, framed by eye from the paper's images. Figures 8 and 9 are left out: their locations
+# cannot be read from the images.
+LES = (-73.97900, 40.71800, 15.70, 55.0, 15.0)
+BARUCH = (-73.97700, 40.71700, 16.10, 55.0, 20.0)
+CON_ED = (-73.97350, 40.72800, 16.40, 55.0, 30.0)
+FIGURES = [
+    {'label': 'Fig. 4a: Coastal flooding, Lower Manhattan',
+     'note': 'Sandy-like surge at today\'s sea level, seen from the harbor over Battery Park.',
+     'hash': figure_hash('coastal.current', cam=(-74.01450, 40.70350, 16.50, 62.0, 20.0))},
+    {'label': 'Fig. 5a: Sandy-like storm, current sea level',
+     'note': 'The Lower East Side and the East River. Figures 5b and 5c raise the sea level.',
+     'hash': figure_hash('coastal.current', cam=LES)},
+    {'label': 'Fig. 5b: Sandy-like storm, 2080 sea level',
+     'note': 'The same view with 1.47 m of sea level rise (NPCC4 90th percentile).',
+     'hash': figure_hash('coastal.2080', cam=LES)},
+    {'label': 'Fig. 5c: Sandy-like storm, 2100 sea level',
+     'note': 'The same view with 1.91 m of sea level rise (NPCC4 90th percentile).',
+     'hash': figure_hash('coastal.2100', cam=LES)},
+    {'label': 'Fig. 6: Split view, 2080 without and with ESCR',
+     'note': 'In the paper ESCR keeps the East Village dry. In these runs the 2080 peak (4.9 m) almost reaches the 5.0 m '
+             'crest and water still reaches the East Village with ESCR in place, so the two sides differ little.',
+     'hash': figure_hash('coastal.2080', right='coastal.2080.escr', cam=(-73.97600, 40.72200, 14.60, 60.0, 10.0))},
+    {'label': 'Fig. 7: Point information, Church St',
+     'note': 'The point clicked in the paper (-74.00802, 40.71720). The paper does not name the scenario; this is 2080. '
+             'Switch the layer to velocity and vulnerability for panels c and d.',
+     'hash': figure_hash('coastal.2080', cam=(-74.00800, 40.71640, 17.40, 50.0, 30.0), point=(-74.00802, 40.71720))},
+    {'label': 'Fig. 14: Baruch Houses, 2050, depth',
+     'note': 'Sandy with 2050 sea level, without and with ESCR. In these runs ESCR lowers the depth at the Baruch Houses '
+             '(1.7 to 1.3 m) but does not keep them dry as in the paper; at today\'s sea level it does.',
+     'hash': figure_hash('coastal.2050', right='coastal.2050.escr', cam=BARUCH)},
+    {'label': 'Fig. 14: Baruch Houses, 2050, vulnerability',
+     'note': 'The same comparison by vulnerability class (V3 and V4 are the high-risk classes).',
+     'hash': figure_hash('coastal.2050', right='coastal.2050.escr', layer='vulnerability', cam=BARUCH)},
+    {'label': 'Fig. 15: Con Edison complex, today, without and with ESCR',
+     'note': 'With ESCR the plant stays dry at today\'s sea level, as in the paper, though streets west of it still flood.',
+     'hash': figure_hash('coastal.current', right='coastal.current.escr', cam=CON_ED)},
+    {'label': 'Fig. 15: Con Edison complex, 2080, without and with ESCR',
+     'note': 'In the paper ESCR also keeps the plant dry in 2080. In these runs it does not: the plant floods by about '
+             '2 m either way.',
+     'hash': figure_hash('coastal.2080', right='coastal.2080.escr', cam=CON_ED)},
+]
+
+
 def scenarios():
     """Every run: id, label, driver, sea level, ESCR, and how to force it."""
     out = []
@@ -376,8 +438,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--force', action='store_true', help='redo inputs and runs')
     parser.add_argument('--only', help='run only scenarios whose id contains this text')
+    parser.add_argument('--keep-inputs', action='store_true',
+                        help='keep each run\'s input grids in data-raw/runs, to rerun scripts/flood-sim by hand')
     parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='model runs at once')
     args = parser.parse_args()
+    global KEEP_INPUTS
+    KEEP_INPUTS = args.keep_inputs
     if not SIM.exists():
         subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
     prepare_inputs(args.force)
@@ -429,6 +495,7 @@ def main():
                 {'label': 'Stuyvesant Town', 'center': [-73.9775, 40.7317], 'zoom': 16},
                 {'label': 'Tribeca, West Side Hwy', 'center': [-74.0125, 40.7190], 'zoom': 16.2},
             ],
+            'figures': FIGURES,
             'scenarios': [entries[i] for i in order if i in entries],
         }],
     }

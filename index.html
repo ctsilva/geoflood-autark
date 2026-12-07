@@ -53,6 +53,18 @@
         </div>
       </div>
 
+      <div class="card" id="views">
+        <h2>Views</h2>
+        <label>Go to <select id="view-list"></select></label>
+        <p class="hint" id="view-note" hidden></p>
+        <div class="row">
+          <input type="text" id="view-name" placeholder="Name the current view" aria-label="Name of the view to save">
+          <button type="button" id="save-view">Save</button>
+        </div>
+        <p class="hint">Saved in this browser. The address bar always holds the current view: copy it to share, and use
+          Back to return to the previous one. <button type="button" class="link" id="delete-view" hidden>Delete this view</button></p>
+      </div>
+
       <div class="card" id="inspect">
         <h2>Point information</h2>
         <p class="hint" id="inspect-hint">Click the map to read the flood depth, velocity and vulnerability class at a point.</p>

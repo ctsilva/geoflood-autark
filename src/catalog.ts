@@ -38,6 +38,9 @@ export interface Scenario {
 
 export interface Location { label: string; center: [number, number]; zoom: number }
 
+/** A view that recreates a figure of the GeoFlood Studio paper: a URL hash (see state.ts) and what to look for. */
+export interface FigureView { label: string; note: string; hash: string }
+
 export interface Region {
   id: string;
   label: string;
@@ -47,6 +50,7 @@ export interface Region {
   /** Polygons of the protective infrastructure, drawn when a scenario has it. */
   protection?: string;
   locations: Location[];
+  figures?: FigureView[];
   scenarios: Scenario[];
 }
 

@@ -6,6 +6,8 @@ Model-Agnostic Web Platform for 3D Flood Risk Visualization*, SSRN 7292962), whi
 TiTiler. Here the browser reads the flood rasters itself: each scenario is one Cloud Optimized GeoTIFF, read by range
 requests and colored on the GPU, so no tile server is needed.
 
+![Split view: coastal flooding in 2080 with ESCR (left) and without (right), colored by vulnerability class](docs/images/split-view.jpg)
+
 ## Running
 
     npm install
@@ -35,10 +37,41 @@ tiles without reading them again) used here are not in the published `5.0.0-rc.3
 | Information card: 2D map and human depth view | The same two overlays; the 2D map is a third, flat Autark map |
 | Split view | Two maps whose cameras follow each other, so the comparison also works in 3D (Autark's layer swipe clips only the flat map) |
 | Animated flood evolution | Depth frames as bands of one COG, read six at a time; within those six the player only changes the band the GPU reads |
-| Location drop-down | Fly-to views from the catalog |
+| Location drop-down | Fly-to views from the catalog, plus saved views, Back and Forward, and the paper's figures as views |
 
-The view is in the URL (`#region=nyc&left=coastal.2080.escr&right=coastal.2080&layer=vulnerability&split=1&mode=3d`), so
-a link reproduces it.
+### Views, links and the paper's figures
+
+The address bar always holds the whole view: scenarios, layer, split, 2D or 3D, animation frame, camera and inspected
+point, for example
+
+    #region=nyc&left=coastal.2050&right=coastal.2050.escr&layer=vulnerability&split=1&mode=3d
+     &cam=-73.97700,40.71700,16.10,55.0,20.0&point=-73.97679,40.72368
+
+(`cam` is longitude, latitude, zoom, tilt and heading). A link therefore reopens exactly what was on screen, and each
+change, including the camera once it rests, is a browser history entry: Back returns to the previous view.
+
+The **Views** card saves the current view under a name (in the browser's local storage) and lists the saved views next
+to ten views that recreate the NYC figures of the GeoFlood Studio paper: Figures 4a, 5a-c, 6, 7, 14 (depth and
+vulnerability) and 15 (today and 2080). They use the same places, scenarios and layers, framed by eye from the paper's
+images, and each comes with a note on what to compare. Because the flood results here come from a different model,
+the images resemble the paper's rather than reproduce them; where the outcome differs, the note says so (for example,
+in these runs ESCR keeps the Con Edison plant dry at today's sea level but not in 2080). Figures 8 and 9 are left out
+because their locations cannot be read from the images. The figure views are listed in `scripts/prepare.py`
+(`FIGURES`) and written to the catalog.
+
+![The Fig. 14 view: the Baruch Houses under Sandy with 2050 sea level, without and with ESCR, by vulnerability class](docs/images/paper-figure-14.jpg)
+
+| | |
+| --- | --- |
+| ![The animation player stepping through coastal flooding at today's sea level](docs/images/animation.jpg) | ![The pluvial scenario in the flat 2D view](docs/images/pluvial-2d.jpg) |
+| The animation: flood depth every 10 minutes through the night of Sandy, here at 10 PM on 29 October | Rain only (Ida-like), in 2D: water collects in low streets rather than along the shore |
+
+<img src="docs/images/point-information.png" alt="Point information: depths, velocity, vulnerability class and the human-depth figure" width="300" align="right">
+
+**Point information.** Clicking the map reads the maximum depth, maximum velocity and vulnerability class at that point
+(for both scenarios in the split view) and draws the depth against an adult and a child. The other overlay is a flat
+map of the whole region with the point circled.
+<br clear="right">
 
 ## Data
 
@@ -79,6 +112,84 @@ thresholds:
 Generated files are not in git: `data-raw/` (downloads and model runs) and `public/data/*.tif`, `buildings.geojson`.
 `scenarios.json` and `escr.geojson` are.
 
+## The flood simulator
+
+`scripts/flood-sim.c` is a single C file with no dependencies beyond the C library. It moves water across a grid of
+cells: each time step it computes the flow across every cell face from the difference in water surface between the two
+cells, slowed by bed friction (Manning's n), then updates each cell's depth from what flows in and out, plus rain and
+minus drainage. The time step adapts to the deepest water so that the scheme stays stable. Cells marked as open water
+are not simulated; their level is set from a time series, which is how the storm surge enters.
+
+### What goes in
+
+The simulator reads one config file of `key value` lines; the grids are raw binary files (`nx × ny` values, row 0 at
+the north, no header) and the time series are text files.
+
+| Key | Contents | Here, from `prepare.py` |
+| --- | --- | --- |
+| `nx`, `ny`, `dx` | Grid columns, rows and cell size (m) | 1120 × 1600 cells of 5 m: x 582000–587600, y 4505200–4513200 in UTM 18N, the Battery to 34th Street |
+| `dem` | float32 ground elevation (m) | The USGS 3DEP 1 m DEM averaged to 5 m, NAVD88. Buildings are raised by 30 m so water flows around them; with ESCR, the parks and a two-cell shoreline wall are raised to 5.0 m. Land pits are filled to −1 m |
+| `sea` | uint8, 1 = open water | Cells below −0.5 m (the DEM's flattened rivers) or without data, connected to the grid edge; their bed is set to −3 m |
+| `t0`, `t1` | Simulated span (s) | 21:00 to 05:00 UTC, 29–30 October 2012, as seconds from 29 October 00:00 UTC |
+| `level` | `time level` lines (s, m), linearly interpolated: the open-water level | Coastal and compound: the 6-minute NOAA water level at the Battery during Sandy (peak 3.44 m NAVD88 at 01:24 UTC), plus 0.76, 1.47 or 1.91 m of sea level rise. Pluvial: a constant 0.6 m |
+| `rain` | `time mm_per_hour` lines, a step function (optional) | Pluvial and compound: six hours of Ida-like rain, 0.3, 1.0, 3.15, 1.6, 0.6 and 0.2 in/h, from 22:00 UTC |
+| `sink` | Drainage removed from wet land cells (mm/h, optional) | Pluvial: 1.75 in/h (44.45 mm/h), the city's sewer design rate. Compound: none |
+| `roof` | uint8, 1 = building (optional) | OSM footprints by cell center: rain on roofs goes to the sewer, not the street |
+| `init` | float32 initial depth (m, optional) | Still water at the first boundary level on low land already connected to open water |
+| `manning` | Manning's n | 0.035 everywhere |
+| `frame_every` | Seconds between saved depth frames, 0 for none | 600 for the animated scenarios |
+| `out` | Output prefix | `data-raw/runs/<scenario id>` |
+
+### What comes out
+
+Raw float32 grids of the same size: `<out>.hmax` (maximum depth, m), `<out>.vmax` (maximum speed where the water is at
+least 10 cm deep, m/s), `<out>.tmax` (time of the maximum depth, s) and, with `frame_every`, `<out>.frames` (the depth
+grids one after another). `prepare.py` turns them into the viewer's COGs: depth, velocity and the vulnerability class
+for each scenario, and the frames as bands of a second COG.
+
+### Running it
+
+`npm run prepare-data` (that is, `python3 scripts/prepare.py`) compiles the simulator if needed, downloads the
+inputs, builds the grids, runs every scenario, writes the COGs and updates `public/data/scenarios.json`. It needs
+Python 3 with NumPy and GDAL's Python bindings, a C compiler and network access. Each step is skipped when its output
+exists. A coastal run takes tens of minutes on one core; runs go in parallel.
+
+    python3 scripts/prepare.py --jobs 8               # every scenario, 8 runs at once
+    python3 scripts/prepare.py --only=2080            # scenarios whose id contains "2080"
+    python3 scripts/prepare.py --only=pluvial --force # run again, ignoring earlier results
+    python3 scripts/prepare.py --keep-inputs          # also keep each run's grids, to run the simulator by hand
+
+To change one scenario, keep its inputs, edit its config, run the simulator, and rebuild the COGs (the run's results
+exist, so `prepare.py` reuses them):
+
+    python3 scripts/prepare.py --keep-inputs --only=nyc-pluvial-current
+    $EDITOR data-raw/runs/nyc-pluvial-current.cfg     # for example: manning 0.02, or another rain file
+    cc -O3 -o scripts/flood-sim scripts/flood-sim.c -lm
+    scripts/flood-sim data-raw/runs/nyc-pluvial-current.cfg
+    python3 scripts/prepare.py --only=nyc-pluvial-current
+
+The simulator also runs on its own. This makes a 1 km × 500 m beach that rises 1 m every 100 m, with a building on it,
+and raises the sea to 2 m over an hour; it runs in about a second:
+
+```python
+import numpy as np
+nx, ny = 200, 100                                        # 5 m cells
+x = np.arange(nx) * 5.0
+z = np.tile(-2 + x / 100, (ny, 1)).astype(np.float32)    # ground: -2 m at the left edge, +8 m at the right
+z[40:60, 120:140] += 10                                  # a building
+sea = np.repeat((x < 100)[None, :], ny, 0).astype(np.uint8)  # open water: the first 100 m
+z.tofile('toy.dem'); sea.tofile('toy.sea')
+open('toy.level', 'w').write('0 0\n3600 2.0\n7200 0\n')  # the sea rises to 2 m in an hour, then falls
+open('toy.cfg', 'w').write('nx 200\nny 100\ndx 5\ndem toy.dem\nsea toy.sea\nt0 0\nt1 7200\n'
+                           'level toy.level\nmanning 0.035\nframe_every 0\nout toy\n')
+```
+
+    scripts/flood-sim toy.cfg
+    python3 -c "import numpy as np; h = np.fromfile('toy.hmax', np.float32).reshape(100, 200); print(h.max(axis=0)[::20].round(2))"
+
+It prints the deepest water every 100 m from the left edge (`[0. 3. 2.01 1.02 0.04 0. ...]`: open water is reported
+as 0). The flood reaches about 395 m inland, where the ground is just under 2 m.
+
 ### Adding model outputs
 
 The viewer only reads the catalog. To show other model results, for example GeoFlood Studio's HEC-RAS runs, write each
@@ -103,7 +214,8 @@ its view, locations and scenarios.
 | `src/frames.ts` | Which bands of the frames COG are read together |
 | `src/styles.ts` | Color stops and legends for depth, velocity and the vulnerability classes |
 | `src/human.ts` | The human-depth figure (adult 1.8 m, child 1.1 m) |
-| `src/state.ts` | What the page remembers, and the view as a URL hash |
+| `src/state.ts` | What the page remembers, and the view (camera included) as a URL hash |
+| `src/views.ts` | Views saved in the browser |
 | `scripts/prepare.py` | Downloads, model grid, runs, COGs and `scenarios.json` |
 | `scripts/flood-sim.c` | The local-inertial flood model |
 | `tests/` | Node tests of the modules above |
