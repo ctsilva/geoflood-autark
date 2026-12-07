@@ -18,6 +18,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -31,7 +32,8 @@ gdal.UseExceptions()
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / 'data-raw'
 OUT = ROOT / 'public' / 'data'
-SIM = ROOT / 'scripts' / 'flood-sim'
+SIM = ROOT / 'scripts' / 'flood-sim'          # the C solver, compiled from flood-sim.c
+SIM_JL = ROOT / 'scripts' / 'flood-sim.jl'    # the same model in Julia, multithreaded
 
 UTM = 'EPSG:32618'
 EXTENT = (582000, 4505200, 587600, 4513200)   # xmin, ymin, xmax, ymax in UTM 18N: Lower Manhattan to 34th St
@@ -288,6 +290,7 @@ def initial_depth(z, sea, buildings, level):
 
 
 KEEP_INPUTS = False
+SOLVER = [str(SIM)]   # the command that runs one config; main() chooses
 
 
 def run(name, z, sea, level, rain=None, sink=0.0, frames=False, buildings=None):
@@ -312,7 +315,7 @@ def run(name, z, sea, level, rain=None, sink=0.0, frames=False, buildings=None):
     if done:
         return prefix   # only the inputs were asked for
     log('running', name)
-    subprocess.run([str(SIM), str(work / f'{name}.cfg')], check=True)
+    subprocess.run([*SOLVER, str(work / f'{name}.cfg')], check=True)
     if not KEEP_INPUTS:
         for ext in ('dem', 'sea', 'roof', 'init'):
             (work / f'{name}.{ext}').unlink()
@@ -440,12 +443,23 @@ def main():
     parser.add_argument('--only', help='run only scenarios whose id contains this text')
     parser.add_argument('--keep-inputs', action='store_true',
                         help='keep each run\'s input grids in data-raw/runs, to rerun scripts/flood-sim by hand')
+    parser.add_argument('--solver', choices=['julia', 'c'],
+                        help='flood model: scripts/flood-sim.jl (default when julia is installed) or scripts/flood-sim.c')
     parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='model runs at once')
     args = parser.parse_args()
     global KEEP_INPUTS
     KEEP_INPUTS = args.keep_inputs
-    if not SIM.exists():
-        subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
+    global SOLVER
+    solver = args.solver or ('julia' if shutil.which('julia') else 'c')
+    if solver == 'julia':
+        # Runs share the cores: each gets its part as threads.
+        threads = max(1, (os.cpu_count() or 2) // args.jobs)
+        SOLVER = ['julia', f'--threads={threads}', str(SIM_JL)]
+    else:
+        if not SIM.exists():
+            subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
+        SOLVER = [str(SIM)]
+    log('solver:', ' '.join(SOLVER))
     prepare_inputs(args.force)
     z, z_escr, sea, buildings, z_bare = model_grids()
     ny, nx = z.shape

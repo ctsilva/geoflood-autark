@@ -22,9 +22,14 @@ Verification:
 
 The page exposes `window.geoflood.inspectLonLat(lon, lat)` for scripted checks of the point card.
 
-Needs a browser with WebGPU (recent Chrome or Edge). Autark is linked from a sibling checkout (`../autark`, branch
-`jupytergis`): the COG reader, GPU raster coloring, raster Identify and `setRasterColorStyle` (recoloring loaded
-tiles without reading them again) used here are not in the published `5.0.0-rc.3`. Build it there first (`make build`), and switch `package.json` to the published version once it has them.
+Needs a browser with WebGPU (recent Chrome or Edge). Autark is linked from a sibling checkout (`../autark`): the COG
+reader, GPU raster coloring, raster Identify and `setRasterColorStyle` (recoloring loaded tiles without reading them
+again) used here are not in the published `5.0.0-rc.3`. Check out the branch that has them all and build it first:
+
+    git clone -b feat/set-raster-color-style https://github.com/ctsilva/autark.git ../autark
+    (cd ../autark && npm install && make build)
+
+Switch `package.json` to the published version once a release has them.
 
 ## What it does
 
@@ -76,7 +81,7 @@ map of the whole region with the point circled.
 ## Data
 
 GeoFlood Studio's HEC-RAS outputs are not public, so `scripts/prepare.py` makes illustrative scenarios from open data
-with a small flood model, `scripts/flood-sim.c`. It solves the local-inertial form of the shallow water equations
+with a small flood model, `scripts/flood-sim.jl` (also in C, `scripts/flood-sim.c`). It solves the local-inertial form of the shallow water equations
 (Bates et al. 2010) with the flux weighting of de Almeida et al. (2012), on a 5 m grid. Buildings are obstacles and
 their roofs drain to the sewer; each run starts with still water on low land already connected to the harbor, so it
 does not begin with a dam-break wave. **It is not calibrated or validated**: use the results to exercise the viewer,
@@ -114,7 +119,9 @@ Generated files are not in git: `data-raw/` (downloads and model runs) and `publ
 
 ## The flood simulator
 
-`scripts/flood-sim.c` is a single C file with no dependencies beyond the C library. It moves water across a grid of
+The model exists twice, with the same inputs and outputs: `scripts/flood-sim.jl` in Julia, multithreaded, and
+`scripts/flood-sim.c`, a single C file with no dependencies beyond the C library. `prepare.py` uses the Julia version
+when `julia` is installed and the C one otherwise (`--solver c` or `--solver julia` chooses). The model moves water across a grid of
 cells: each time step it computes the flow across every cell face from the difference in water surface between the two
 cells, slowed by bed friction (Manning's n), then updates each cell's depth from what flows in and out, plus rain and
 minus drainage. The time step adapts to the deepest water so that the scheme stays stable. Cells marked as open water
@@ -151,8 +158,8 @@ for each scenario, and the frames as bands of a second COG.
 
 `npm run prepare-data` (that is, `python3 scripts/prepare.py`) compiles the simulator if needed, downloads the
 inputs, builds the grids, runs every scenario, writes the COGs and updates `public/data/scenarios.json`. It needs
-Python 3 with NumPy and GDAL's Python bindings, a C compiler and network access. Each step is skipped when its output
-exists. A coastal run takes tens of minutes on one core; runs go in parallel.
+Python 3 with NumPy and GDAL's Python bindings, Julia (or a C compiler) and network access. Each step is skipped when
+its output exists. Runs go in parallel; with Julia each run also uses its share of the cores as threads.
 
     python3 scripts/prepare.py --jobs 8               # every scenario, 8 runs at once
     python3 scripts/prepare.py --only=2080            # scenarios whose id contains "2080"
@@ -164,8 +171,8 @@ exist, so `prepare.py` reuses them):
 
     python3 scripts/prepare.py --keep-inputs --only=nyc-pluvial-current
     $EDITOR data-raw/runs/nyc-pluvial-current.cfg     # for example: manning 0.02, or another rain file
-    cc -O3 -o scripts/flood-sim scripts/flood-sim.c -lm
-    scripts/flood-sim data-raw/runs/nyc-pluvial-current.cfg
+    julia --threads=auto scripts/flood-sim.jl data-raw/runs/nyc-pluvial-current.cfg
+    # or: cc -O3 -o scripts/flood-sim scripts/flood-sim.c -lm && scripts/flood-sim data-raw/runs/nyc-pluvial-current.cfg
     python3 scripts/prepare.py --only=nyc-pluvial-current
 
 The simulator also runs on its own. This makes a 1 km × 500 m beach that rises 1 m every 100 m, with a building on it,
@@ -184,7 +191,7 @@ open('toy.cfg', 'w').write('nx 200\nny 100\ndx 5\ndem toy.dem\nsea toy.sea\nt0 0
                            'level toy.level\nmanning 0.035\nframe_every 0\nout toy\n')
 ```
 
-    scripts/flood-sim toy.cfg
+    julia scripts/flood-sim.jl toy.cfg               # or scripts/flood-sim toy.cfg
     python3 -c "import numpy as np; h = np.fromfile('toy.hmax', np.float32).reshape(100, 200); print(h.max(axis=0)[::20].round(2))"
 
 It prints the deepest water every 100 m from the left edge (`[0. 3. 2.01 1.02 0.04 0. ...]`: open water is reported
@@ -217,5 +224,6 @@ its view, locations and scenarios.
 | `src/state.ts` | What the page remembers, and the view (camera included) as a URL hash |
 | `src/views.ts` | Views saved in the browser |
 | `scripts/prepare.py` | Downloads, model grid, runs, COGs and `scenarios.json` |
-| `scripts/flood-sim.c` | The local-inertial flood model |
+| `scripts/flood-sim.jl` | The local-inertial flood model, in Julia (multithreaded) |
+| `scripts/flood-sim.c` | The same model in C |
 | `tests/` | Node tests of the modules above |
