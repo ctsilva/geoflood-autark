@@ -18,9 +18,11 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -44,6 +46,7 @@ DEM_TILES = [
 ]
 BBOX = '40.6936,-74.0295,40.7651,-73.9621'          # south, west, north, east of EXTENT, for Overpass
 OVERPASS = 'https://overpass-api.de/api/interpreter'
+OVERPASS_MIRRORS = [OVERPASS, 'https://overpass.private.coffee/api/interpreter']   # tried in turn when one is busy
 NOAA = ('https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?begin_date=20121029%2012:00&end_date=20121030%2012:00'
         '&station=8518750&product=water_level&datum=NAVD&units=metric&time_zone=gmt&format=csv&application=geoflood_autark')
 
@@ -86,14 +89,41 @@ def log(*args):
     print(*args, file=sys.stderr, flush=True)
 
 
-def fetch(url, path, data=None):
+def fetch(url, path, data=None, attempts=4):
+    """Download url to path unless it exists. Retries with a growing wait, since the public Overpass servers often
+    answer 429 or 504 when busy, and tries the Overpass mirrors in turn."""
     if path.exists():
         return
-    log('fetching', path.name)
-    cmd = ['curl', '-sSf', '-A', 'geoflood-autark-prepare', '-o', str(path), url]
-    if data:
-        cmd[1:1] = ['--data-urlencode', f'data={data}']
-    subprocess.run(cmd, check=True)
+    urls = OVERPASS_MIRRORS if url == OVERPASS else [url]
+    part = path.with_name(path.name + '.part')
+    for attempt in range(attempts):
+        u = urls[attempt % len(urls)]
+        log('fetching', path.name, f'from {u.split("/")[2]}' if len(urls) > 1 else '',
+            f'(attempt {attempt + 1} of {attempts})' if attempt else '')
+        cmd = ['curl', '-sSf', '-A', 'geoflood-autark-prepare', '-o', str(part), u]
+        if data:
+            cmd[1:1] = ['--data-urlencode', f'data={data}']
+        ok = subprocess.run(cmd).returncode == 0
+        # Overpass can answer HTTP 200 with an HTML error page, or with a partial result and a "remark" when the query
+        # ran out of time or memory.
+        if ok and url == OVERPASS:
+            text = part.read_text()
+            try:
+                remark = json.loads(text).get('remark')
+            except ValueError:
+                remark = ' '.join(re.sub(r'<[^>]+>', ' ', text).split())[-200:] or 'empty response'
+            if remark:
+                log('  bad result:', remark)
+                ok = False
+        if ok:
+            part.rename(path)
+            return
+        part.unlink(missing_ok=True)
+        if attempt + 1 < attempts:
+            wait = 30 * (attempt + 1)
+            log(f'  failed; trying again in {wait} s')
+            time.sleep(wait)
+    sys.exit(f'could not download {path.name} after {attempts} attempts; run the script again later')
 
 
 def grid_shape():
