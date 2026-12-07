@@ -1,0 +1,98 @@
+// The scenario catalog (public/data/scenarios.json): regions, their scenarios, and the variables each scenario COG
+// carries as bands. The app knows nothing about the model that produced a raster: a scenario is a COG with the
+// three bands below, so outputs of HEC-RAS, PRIMo or any other solver are added by listing them here.
+
+export type Variable = 'depth' | 'velocity' | 'vulnerability';
+export type Driver = 'coastal' | 'pluvial' | 'compound';
+
+export interface ScenarioStats {
+  floodedKm2: number;
+  p99Depth: number;
+  p95Velocity: number;
+  /** Area in each vulnerability class V1-V4, km². */
+  classKm2: [number, number, number, number];
+}
+
+export interface Frames {
+  file: string;
+  count: number;
+  /** Seconds between frames. */
+  every: number;
+  /** UTC time of the first frame, when the scenario follows a real event. */
+  start: string | null;
+}
+
+export interface Scenario {
+  id: string;
+  driver: Driver;
+  /** Sea-level condition: 'current' or a projection year. */
+  slr: string;
+  /** Whether the protective infrastructure is in place. */
+  escr: boolean;
+  /** COG with bands: maximum depth (m), maximum velocity (m/s), vulnerability class (1-4); NaN where dry. */
+  file: string;
+  stats?: ScenarioStats;
+  /** Optional depth frames, one COG band per time step. */
+  frames?: Frames;
+}
+
+export interface Location { label: string; center: [number, number]; zoom: number }
+
+export interface Region {
+  id: string;
+  label: string;
+  view: { center: [number, number]; zoom: number; pitch: number; bearing: number };
+  dem?: string;
+  buildings?: string;
+  /** Polygons of the protective infrastructure, drawn when a scenario has it. */
+  protection?: string;
+  locations: Location[];
+  scenarios: Scenario[];
+}
+
+export interface Catalog {
+  about: string;
+  variables: Record<Variable, { band: number; label: string; unit: string }>;
+  regions: Region[];
+}
+
+export const DRIVER_LABELS: Record<Driver, string> = {
+  coastal: 'Coastal: Sandy-like surge',
+  pluvial: 'Pluvial: Ida-like rainfall',
+  compound: 'Compound: Sandy surge with Ida rain',
+};
+
+export const slrLabel = (slr: string) => slr === 'current' ? 'Current sea level' : `${slr} sea level rise (NPCC4 high)`;
+
+export async function loadCatalog(url = '/data/scenarios.json'): Promise<Catalog> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`No scenario catalog at ${url}: run "npm run prepare-data" first.`);
+  return response.json();
+}
+
+/** A scenario's choice on one side of the view. */
+export interface Choice { driver: Driver; slr: string; escr: boolean }
+
+/** The scenario for a choice, or the closest one: same driver first, then same sea level, then any. */
+export function findScenario(region: Region, choice: Choice): Scenario {
+  const s = region.scenarios;
+  return s.find(x => x.driver === choice.driver && x.slr === choice.slr && x.escr === choice.escr)
+    ?? s.find(x => x.driver === choice.driver && x.slr === choice.slr)
+    ?? s.find(x => x.driver === choice.driver && x.escr === choice.escr)
+    ?? s.find(x => x.driver === choice.driver)
+    ?? s[0];
+}
+
+/** The options a choice can take next, given the region's scenarios: drivers, and sea levels and ESCR for the driver. */
+export function options(region: Region, driver: Driver) {
+  const drivers = [...new Set(region.scenarios.map(s => s.driver))];
+  const ofDriver = region.scenarios.filter(s => s.driver === driver);
+  return {
+    drivers,
+    slrs: [...new Set(ofDriver.map(s => s.slr))],
+    escr: new Set(ofDriver.map(s => s.escr)).size > 1,
+  };
+}
+
+export const label = (s: Scenario) =>
+  `${DRIVER_LABELS[s.driver].split(':')[0]}, ${s.slr === 'current' ? 'current sea level' : `${s.slr} SLR`}${s.escr ? ', with ESCR' : ''}`;

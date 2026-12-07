@@ -1,0 +1,186 @@
+// One map: basemap, terrain, buildings, the protection outline, and the flood raster of one scenario. The split view
+// is two panes whose cameras follow each other (autk-map's layer swipe clips layers only on the flat map, and the
+// comparison should work in 3D).
+import { AutkMap, MapRuntimeEvent, TERRAIN_TILE_SOURCES, TILE_SOURCES, createCogTileSource } from '@urban-toolkit/autk-map';
+import type { CustomTileSource, MapView } from '@urban-toolkit/autk-map';
+import type { FeatureCollection, Geometry } from 'geojson';
+import type { Region, Scenario, Variable } from './catalog';
+import { colorStyle } from './styles';
+import { frameChunk } from './frames';
+
+export type Mode = '3d' | '2d';
+
+/** How long a new flood layer may take to load before the old one is removed anyway. */
+const SWAP_WAIT_MS = 2500;
+const PROTECTION = 'protection';
+const BUILDINGS = 'buildings';
+const BASEMAP = 'basemap';
+
+/** COG sources are opened once per file (or chunk of frame bands) and shared by the panes. */
+const sources = new Map<string, Promise<CustomTileSource>>();
+export function cogSource(file: string, bands?: number[]): Promise<CustomTileSource> {
+  const key = sourceKey(file, bands);
+  let source = sources.get(key);
+  if (!source) {
+    source = createCogTileSource({
+      attribution: 'Flood model: illustrative local-inertial runs on USGS 3DEP and NOAA data',
+      files: [{ url: `/data/${file}`, ...(bands === undefined ? {} : { bands }) }],
+      sampling: 'nearest',
+      maxZoom: 18,
+    });
+    source.catch(() => sources.delete(key));
+    sources.set(key, source);
+  }
+  return source;
+}
+
+function sourceKey(file: string, bands?: number[]) {
+  return bands === undefined ? file : `${file}#${bands.join(',')}`;
+}
+
+const geojson = new Map<string, Promise<FeatureCollection<Geometry>>>();
+function fetchGeojson(file: string) {
+  let data = geojson.get(file);
+  if (!data) {
+    data = fetch(`/data/${file}`).then(r => {
+      if (!r.ok) throw new Error(`Missing /data/${file}`);
+      return r.json();
+    });
+    geojson.set(file, data);
+  }
+  return data;
+}
+
+export interface Shown { scenario: Scenario; variable: Variable; frame: number | null }
+
+export class Pane {
+  readonly map: AutkMap;
+  shown: Shown | null = null;
+  mode: Mode = '3d';
+  private region: Region | null = null;
+  private request = 0;
+  private protectionShown = false;
+  /** The newest flood layer, and every flood layer still loaded (older ones are removed once a newer one has tiles). */
+  private flood: string | null = null;
+  /** The source of the newest flood layer, and the band of it on screen (the frame within a chunk). */
+  private floodSource: string | null = null;
+  private band = 0;
+  private floods: string[] = [];
+  private floodCount = 0;
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    this.map = new AutkMap(canvas, { crs: 'EPSG:3857', showUi: false });
+  }
+
+  async init(region: Region, mode: Mode) {
+    await this.map.init();
+    if (!this.map.isInitialized) throw new Error('This page needs a browser with WebGPU (a recent Chrome or Edge).');
+    this.region = region;
+    this.mode = mode;
+    const [lon, lat] = region.view.center;
+    this.map.setView({ center: { longitude: lon, latitude: lat }, zoom: region.view.zoom,
+      pitch: mode === '3d' ? region.view.pitch : 0, bearing: mode === '3d' ? region.view.bearing : 0 });
+    this.map.loadTiles(BASEMAP, { source: TILE_SOURCES.osmLight });
+    if (mode === '3d') this.map.loadTerrain({ source: TERRAIN_TILE_SOURCES.awsTerrarium });
+    if (region.buildings) {
+      const buildings = await fetchGeojson(region.buildings);
+      this.map.loadCollection(BUILDINGS, { collection: buildings, sourceCrs: 'EPSG:4326', type: 'buildings' });
+      this.map.updateRenderInfo(BUILDINGS, { renderInfo: { color: { r: 226, g: 222, b: 214, alpha: 1 }, opacity: 1 } });
+    }
+    this.map.draw();
+  }
+
+  /** Switch between the 3D view (terrain and tilted camera) and the flat 2D map. */
+  setMode(mode: Mode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    const view = this.map.getView();
+    if (mode === '3d') this.map.loadTerrain({ source: TERRAIN_TILE_SOURCES.awsTerrarium });
+    else this.map.removeTerrain();
+    if (view) this.map.setView({ ...view, pitch: mode === '3d' ? (this.region?.view.pitch ?? 50) : 0, bearing: mode === '3d' ? view.bearing : 0 });
+  }
+
+  /**
+   * Show a scenario's variable, or one depth frame of its animation. Resolves once the new tiles are loaded.
+   * Another variable of the same scenario, or another frame of the same chunk, only recolors the layer on screen.
+   */
+  async show(scenario: Scenario, variable: Variable, frame: number | null = null) {
+    const mine = ++this.request;
+    const animating = frame !== null && !!scenario.frames;
+    const file = animating ? scenario.frames!.file : scenario.file;
+    const chunk = animating ? frameChunk(frame!, scenario.frames!.count) : null;
+    const band = chunk ? chunk.index : ({ depth: 0, velocity: 1, vulnerability: 2 } as const)[variable];
+    const style = colorStyle(animating ? 'depth' : variable, band);
+    const key = sourceKey(file, chunk?.bands);
+    this.shown = { scenario, variable, frame: animating ? frame : null };
+    void this.showProtection(scenario.escr);
+    let id = this.flood;
+    if (id && key === this.floodSource) {
+      this.map.setRasterColorStyle(id, style);
+      this.band = band;
+    } else {
+      const source = await cogSource(file, chunk?.bands);
+      if (mine !== this.request) return;
+      id = `flood-${++this.floodCount}`;
+      this.map.loadTiles(id, { source, colorStyle: style, maxCachedBytes: 128 * 2 ** 20 });
+      this.flood = id;
+      this.floodSource = key;
+      this.band = band;
+      this.floods.push(id);
+    }
+    await this.loaded(id);
+    // Older layers stay on screen until the newest has its tiles, so switching does not flash the bare map.
+    if (mine !== this.request) return;
+    for (const old of this.floods) if (old !== id) this.map.removeLayer(old);
+    this.floods = [id];
+  }
+
+  /** Wait until a tile layer has no pending tiles, or SWAP_WAIT_MS. */
+  private async loaded(id: string) {
+    const start = performance.now();
+    await new Promise(r => requestAnimationFrame(r));
+    while (performance.now() - start < SWAP_WAIT_MS) {
+      const stats = this.map.getTileStats(id);
+      if (!stats || stats.idle) return;
+      await new Promise(r => setTimeout(r, 40));
+    }
+  }
+
+  private async showProtection(on: boolean) {
+    if (on === this.protectionShown || !this.region?.protection) return;
+    this.protectionShown = on;
+    if (!on) { this.map.removeLayer(PROTECTION); return; }
+    const parks = await fetchGeojson(this.region.protection);
+    this.map.loadCollection(PROTECTION, { collection: parks, sourceCrs: 'EPSG:4326', type: 'polygons' });
+    this.map.updateRenderInfo(PROTECTION, { renderInfo: { color: { r: 46, g: 160, b: 67, alpha: 1 }, opacity: 0.55,
+      strokeColor: { r: 200, g: 30, b: 30, alpha: 1 }, borderWidth: 3, showBorders: true } });
+  }
+
+  /**
+   * The values at a canvas position: depth, velocity and class, or while animating only the depth of the frame on
+   * screen; null where dry or outside the data.
+   */
+  async identify(x: number, y: number): Promise<(number | null)[] | null> {
+    if (!this.shown || !this.flood) return null;
+    const result = await this.map.identifyRasterTile(this.flood, x, y);
+    if (!result) return null;
+    return this.shown.frame !== null ? [result[this.band] ?? null] : [...result];
+  }
+
+  /** The longitude and latitude under a canvas position, from the map's own picking. */
+  lonLatAt(x: number, y: number): [number, number] | null {
+    return this.map.screenToLonLat(x, y);
+  }
+
+  getView(): MapView | null { return this.map.getView(); }
+  setView(view: MapView) { this.map.setView(view); }
+  onUserView(listener: (view: MapView) => void) {
+    this.map.events.on(MapRuntimeEvent.VIEW_CHANGE, ({ source }) => {
+      if (source !== 'user') return;
+      const view = this.map.getView();
+      if (view) listener(view);
+    });
+  }
+
+  destroy() { this.map.destroy(); }
+}

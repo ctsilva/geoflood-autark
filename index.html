@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GeoFlood · Autark</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>GeoFlood in Autark <span class="sub">3D flood scenarios in the browser</span></h1>
+    <p>After GeoFlood Studio (Nolde et al., 2026), rebuilt with <b>autk-map</b>: WebGPU terrain, buildings and flood rasters
+       read from Cloud Optimized GeoTIFFs and colored on the GPU. <span id="about-data"></span></p>
+  </header>
+
+  <main>
+    <section class="maps" id="maps">
+      <div class="pane" id="pane-left"><canvas></canvas><div class="pane-label" id="label-left"></div></div>
+      <div class="pane" id="pane-right" hidden><canvas></canvas><div class="pane-label" id="label-right"></div></div>
+      <div id="legend" class="legend"></div>
+      <div id="player" class="player" hidden>
+        <button type="button" id="play" title="Play or pause (space)">&#9654;</button>
+        <input type="range" id="frame" min="0" max="0" value="0" step="1">
+        <span id="frame-label"></span>
+        <button type="button" id="leave-animation" class="link">Show maximum</button>
+      </div>
+      <div id="status" class="status">Starting the map...</div>
+    </section>
+
+    <aside>
+      <div class="card">
+        <h2>Scenario viewer</h2>
+        <label>Region <select id="region"></select></label>
+        <div class="scenario" id="scenario-left">
+          <div class="side-title" id="side-left-title" hidden>Left</div>
+          <label>Flood driver <select data-field="driver"></select></label>
+          <label>Sea level <select data-field="slr"></select></label>
+          <label class="check"><input type="checkbox" data-field="escr"> ESCR seawall and raised park</label>
+        </div>
+        <label class="check"><input type="checkbox" id="split"> Split view: compare two scenarios</label>
+        <div class="scenario" id="scenario-right" hidden>
+          <div class="side-title">Right</div>
+          <label>Flood driver <select data-field="driver"></select></label>
+          <label>Sea level <select data-field="slr"></select></label>
+          <label class="check"><input type="checkbox" data-field="escr"> ESCR seawall and raised park</label>
+        </div>
+        <div class="row"><span class="label">Layer</span><div class="seg" id="variable"></div></div>
+        <div class="row"><span class="label">View</span><div class="seg" id="mode"></div></div>
+        <label>Location <select id="location"><option value="">Go to a location...</option></select></label>
+        <div class="actions">
+          <button type="button" id="animate">Animate the flood</button>
+          <button type="button" class="link" id="reset-view">Reset view</button>
+        </div>
+      </div>
+
+      <div class="card" id="inspect">
+        <h2>Point information</h2>
+        <p class="hint" id="inspect-hint">Click the map to read the flood depth, velocity and vulnerability class at a point.</p>
+        <div id="inspect-body" hidden>
+          <table class="values" id="inspect-values"></table>
+          <div class="row"><span class="label">Overlay</span><div class="seg" id="inspect-mode"></div></div>
+          <div id="human"></div>
+          <canvas id="overview" hidden></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Scenario summary</h2>
+        <div id="summary"></div>
+      </div>
+
+      <div class="card small">
+        <h2>About the data</h2>
+        <p id="provenance"></p>
+      </div>
+    </aside>
+  </main>
+  <script type="module" src="/main.ts"></script>
+</body>
+</html>

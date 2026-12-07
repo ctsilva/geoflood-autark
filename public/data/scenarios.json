@@ -1,0 +1,314 @@
+{
+ "about": "Illustrative runs of a local-inertial flood model on open data; not calibrated. Replace or extend with model outputs (HEC-RAS, PRIMo, ...) by adding entries that point at their COGs.",
+ "variables": {
+  "depth": {
+   "band": 0,
+   "label": "Maximum flood depth",
+   "unit": "m"
+  },
+  "velocity": {
+   "band": 1,
+   "label": "Maximum flow velocity",
+   "unit": "m/s"
+  },
+  "vulnerability": {
+   "band": 2,
+   "label": "Physical vulnerability",
+   "unit": "class"
+  }
+ },
+ "regions": [
+  {
+   "id": "nyc",
+   "label": "New York City, Lower Manhattan",
+   "view": {
+    "center": [
+     -73.993,
+     40.721
+    ],
+    "zoom": 14.2,
+    "pitch": 55,
+    "bearing": -29
+   },
+   "dem": "nyc-dem.tif",
+   "buildings": "buildings.geojson",
+   "protection": "escr.geojson",
+   "locations": [
+    {
+     "label": "Battery Park",
+     "center": [
+      -74.0158,
+      40.7035
+     ],
+     "zoom": 16.3
+    },
+    {
+     "label": "Financial District, Water St",
+     "center": [
+      -74.0075,
+      40.7055
+     ],
+     "zoom": 16.5
+    },
+    {
+     "label": "South Street Seaport",
+     "center": [
+      -74.003,
+      40.7066
+     ],
+     "zoom": 16.5
+    },
+    {
+     "label": "East Village, Baruch Houses",
+     "center": [
+      -73.9775,
+      40.7175
+     ],
+     "zoom": 16.2
+    },
+    {
+     "label": "Con Edison East River complex",
+     "center": [
+      -73.9735,
+      40.7285
+     ],
+     "zoom": 16.3
+    },
+    {
+     "label": "Stuyvesant Town",
+     "center": [
+      -73.9775,
+      40.7317
+     ],
+     "zoom": 16
+    },
+    {
+     "label": "Tribeca, West Side Hwy",
+     "center": [
+      -74.0125,
+      40.719
+     ],
+     "zoom": 16.2
+    }
+   ],
+   "scenarios": [
+    {
+     "id": "nyc-coastal-current",
+     "driver": "coastal",
+     "slr": "current",
+     "escr": false,
+     "file": "nyc-coastal-current.tif",
+     "stats": {
+      "floodedKm2": 4.131,
+      "p99Depth": 3.64,
+      "p95Velocity": 0.48,
+      "classKm2": [
+       0.424,
+       0.393,
+       1.718,
+       1.595
+      ]
+     },
+     "frames": {
+      "file": "nyc-coastal-current-frames.tif",
+      "count": 49,
+      "every": 600,
+      "start": "2012-10-29T21:00Z"
+     }
+    },
+    {
+     "id": "nyc-coastal-current-escr",
+     "driver": "coastal",
+     "slr": "current",
+     "escr": true,
+     "file": "nyc-coastal-current-escr.tif",
+     "stats": {
+      "floodedKm2": 3.507,
+      "p99Depth": 3.67,
+      "p95Velocity": 0.49,
+      "classKm2": [
+       0.413,
+       0.371,
+       1.381,
+       1.342
+      ]
+     }
+    },
+    {
+     "id": "nyc-coastal-2050",
+     "driver": "coastal",
+     "slr": "2050",
+     "escr": false,
+     "file": "nyc-coastal-2050.tif",
+     "stats": {
+      "floodedKm2": 5.253,
+      "p99Depth": 4.33,
+      "p95Velocity": 0.37,
+      "classKm2": [
+       0.29,
+       0.25,
+       1.19,
+       3.523
+      ]
+     }
+    },
+    {
+     "id": "nyc-coastal-2050-escr",
+     "driver": "coastal",
+     "slr": "2050",
+     "escr": true,
+     "file": "nyc-coastal-2050-escr.tif",
+     "stats": {
+      "floodedKm2": 4.865,
+      "p99Depth": 4.33,
+      "p95Velocity": 0.49,
+      "classKm2": [
+       0.294,
+       0.257,
+       1.175,
+       3.139
+      ]
+     }
+    },
+    {
+     "id": "nyc-coastal-2080",
+     "driver": "coastal",
+     "slr": "2080",
+     "escr": false,
+     "file": "nyc-coastal-2080.tif",
+     "stats": {
+      "floodedKm2": 6.059,
+      "p99Depth": 5.02,
+      "p95Velocity": 0.25,
+      "classKm2": [
+       0.249,
+       0.207,
+       0.845,
+       4.759
+      ]
+     },
+     "frames": {
+      "file": "nyc-coastal-2080-frames.tif",
+      "count": 49,
+      "every": 600,
+      "start": "2012-10-29T21:00Z"
+     }
+    },
+    {
+     "id": "nyc-coastal-2080-escr",
+     "driver": "coastal",
+     "slr": "2080",
+     "escr": true,
+     "file": "nyc-coastal-2080-escr.tif",
+     "stats": {
+      "floodedKm2": 5.723,
+      "p99Depth": 5.01,
+      "p95Velocity": 0.32,
+      "classKm2": [
+       0.244,
+       0.201,
+       0.82,
+       4.459
+      ]
+     }
+    },
+    {
+     "id": "nyc-coastal-2100",
+     "driver": "coastal",
+     "slr": "2100",
+     "escr": false,
+     "file": "nyc-coastal-2100.tif",
+     "stats": {
+      "floodedKm2": 6.498,
+      "p99Depth": 5.43,
+      "p95Velocity": 0.21,
+      "classKm2": [
+       0.217,
+       0.195,
+       0.758,
+       5.328
+      ]
+     }
+    },
+    {
+     "id": "nyc-coastal-2100-escr",
+     "driver": "coastal",
+     "slr": "2100",
+     "escr": true,
+     "file": "nyc-coastal-2100-escr.tif",
+     "stats": {
+      "floodedKm2": 6.498,
+      "p99Depth": 5.38,
+      "p95Velocity": 0.33,
+      "classKm2": [
+       0.217,
+       0.423,
+       0.755,
+       5.104
+      ]
+     }
+    },
+    {
+     "id": "nyc-pluvial-current",
+     "driver": "pluvial",
+     "slr": "current",
+     "escr": false,
+     "file": "nyc-pluvial-current.tif",
+     "stats": {
+      "floodedKm2": 2.874,
+      "p99Depth": 1.06,
+      "p95Velocity": 0.23,
+      "classKm2": [
+       2.37,
+       0.286,
+       0.2,
+       0.017
+      ]
+     },
+     "frames": {
+      "file": "nyc-pluvial-current-frames.tif",
+      "count": 49,
+      "every": 600,
+      "start": null
+     }
+    },
+    {
+     "id": "nyc-compound-current",
+     "driver": "compound",
+     "slr": "current",
+     "escr": false,
+     "file": "nyc-compound-current.tif",
+     "stats": {
+      "floodedKm2": 7.807,
+      "p99Depth": 3.37,
+      "p95Velocity": 0.51,
+      "classKm2": [
+       2.993,
+       0.831,
+       2.225,
+       1.758
+      ]
+     }
+    },
+    {
+     "id": "nyc-compound-current-escr",
+     "driver": "compound",
+     "slr": "current",
+     "escr": true,
+     "file": "nyc-compound-current-escr.tif",
+     "stats": {
+      "floodedKm2": 7.54,
+      "p99Depth": 3.33,
+      "p95Velocity": 0.51,
+      "classKm2": [
+       3.017,
+       0.817,
+       2.094,
+       1.612
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

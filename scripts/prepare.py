@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""Prepare the open-data flood scenarios for GeoFlood in Autark.
+
+Steps (each is skipped when its output exists; --force redoes them):
+
+1. Elevation: the USGS 3DEP 1 m DEM (NY CMPG 2013, NAVD88) over Lower Manhattan, averaged to 5 m in UTM 18N.
+2. Context: OSM building footprints (with heights) and the ESCR waterfront parks, from Overpass.
+3. Model grid: open water (the DEM's no-data connected to the edge), buildings burned in as obstacles, and an ESCR
+   variant with the East River shore from Montgomery St to E 25th St and the waterfront parks raised to 5.0 m.
+4. Runs: scripts/flood-sim (local-inertial shallow water) for coastal (Sandy-like, four sea levels, with and without
+   ESCR), pluvial (Ida-like rain on the grid with the 1.75 in/h drainage sink) and compound scenarios.
+5. Products: one COG per scenario with three bands (maximum depth, maximum velocity, vulnerability class), a COG of
+   depth frames for the animated scenario, and public/data/scenarios.json.
+
+The model is illustrative: it is not calibrated, and its results are not the GeoFlood Studio HEC-RAS outputs.
+"""
+import argparse
+import json
+import math
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+from osgeo import gdal, ogr, osr
+
+gdal.UseExceptions()
+
+ROOT = Path(__file__).resolve().parent.parent
+RAW = ROOT / 'data-raw'
+OUT = ROOT / 'public' / 'data'
+SIM = ROOT / 'scripts' / 'flood-sim'
+
+UTM = 'EPSG:32618'
+EXTENT = (582000, 4505200, 587600, 4513200)   # xmin, ymin, xmax, ymax in UTM 18N: Lower Manhattan to 34th St
+CELL = 5.0
+DEM_TILES = [
+    'https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NY_CMPG_2013/TIFF/USGS_one_meter_x58y451_NY_CMPG_2013.tif',
+    'https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NY_CMPG_2013/TIFF/USGS_one_meter_x58y452_NY_CMPG_2013.tif',
+]
+BBOX = '40.6936,-74.0295,40.7651,-73.9621'          # south, west, north, east of EXTENT, for Overpass
+OVERPASS = 'https://overpass-api.de/api/interpreter'
+NOAA = ('https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?begin_date=20121029%2012:00&end_date=20121030%2012:00'
+        '&station=8518750&product=water_level&datum=NAVD&units=metric&time_zone=gmt&format=csv&application=geoflood_autark')
+
+BUILDING_RISE = 30.0     # m added to building cells, so water flows around them
+WATER_BELOW = -0.5      # m; hydro-flattened water surfaces lie below this
+LAND_FLOOR = -1.0        # m; deeper land pits (excavations, ramps) are raised to this
+SEA_BED = -3.0           # m; open water depth below which the bed is not modelled
+ESCR_CREST = 5.0         # m NAVD88, the raised park and floodwall crest used here
+ESCR_LAT = (40.7105, 40.7395)                       # Montgomery St to E 25th St
+MANNING = 0.035
+T0 = 21 * 3600                                      # 2012-10-29 21:00 UTC, as seconds from 2012-10-29 00:00 UTC
+T1 = 29 * 3600                                      # 2012-10-30 05:00 UTC
+FLOOD_MIN = 0.05         # m; shallower cells are dry in the products
+# NPCC4 (Braneon et al. 2024) 90th percentile sea level rise for NYC, as used by GeoFlood Studio's runs.
+SLR = {'current': 0.0, '2050': 0.76, '2080': 1.47, '2100': 1.91}
+# Ida-like hyetograph, in/h per hour. The peak hour is the 3.15 in recorded in Central Park on 2021-09-01; the other
+# hours are an approximation of the event's shape, not a gauge record.
+IDA_IN_PER_HOUR = [0.3, 1.0, 3.15, 1.6, 0.6, 0.2]
+IDA_START = T0 + 3600                               # peak hour 00:00 to 01:00 UTC, beside the surge peak
+DRAINAGE_IN_PER_HOUR = 1.75
+PLUVIAL_LEVEL = 0.6      # m NAVD88, a constant harbor level for the rain-only scenario
+FRAME_EVERY = 600        # s
+
+# Vulnerability classes after the ARR (2019) combined hazard thresholds, used here as an approximation of the
+# depth-velocity stability curves of Milanesi et al. (2015) and Pilotti et al. (2019) that GeoFlood Studio uses.
+#   V1 people safe and cars stable:        D <= 0.3, V <= 2.0, DV <= 0.3
+#   V2 safe for children, not for cars:    D <= 0.5, V <= 2.0, DV <= 0.6
+#   V3 children's lives in danger:         D <= 1.2, V <= 2.0, DV <= 0.6
+#   V4 adults' lives in danger:            otherwise
+def vulnerability(d, v):
+    dv = d * v
+    cls = np.full(d.shape, 4, np.float32)
+    cls[(d <= 1.2) & (v <= 2.0) & (dv <= 0.6)] = 3
+    cls[(d <= 0.5) & (v <= 2.0) & (dv <= 0.6)] = 2
+    cls[(d <= 0.3) & (v <= 2.0) & (dv <= 0.3)] = 1
+    return cls
+
+
+def log(*args):
+    print(*args, file=sys.stderr, flush=True)
+
+
+def fetch(url, path, data=None):
+    if path.exists():
+        return
+    log('fetching', path.name)
+    cmd = ['curl', '-sSf', '-A', 'geoflood-autark-prepare', '-o', str(path), url]
+    if data:
+        cmd[1:1] = ['--data-urlencode', f'data={data}']
+    subprocess.run(cmd, check=True)
+
+
+def grid_shape():
+    return int(round((EXTENT[3] - EXTENT[1]) / CELL)), int(round((EXTENT[2] - EXTENT[0]) / CELL))
+
+
+def geotransform():
+    return (EXTENT[0], CELL, 0, EXTENT[3], 0, -CELL)
+
+
+def write_grid(path, arrays, nodata=None, dtype=gdal.GDT_Float32):
+    ny, nx = grid_shape()
+    ds = gdal.GetDriverByName('GTiff').Create(str(path), nx, ny, len(arrays), dtype, ['COMPRESS=DEFLATE', 'TILED=YES'])
+    ds.SetGeoTransform(geotransform())
+    srs = osr.SpatialReference()
+    srs.SetFromUserInput(UTM)
+    ds.SetProjection(srs.ExportToWkt())
+    for i, a in enumerate(arrays):
+        band = ds.GetRasterBand(i + 1)
+        if nodata is not None:
+            band.SetNoDataValue(nodata)
+        band.WriteArray(a)
+    ds = None
+
+
+def rasterize(vector, all_touched=True):
+    """Cells of the model grid covered by the features of a GeoJSON file: every touched cell, or cell centers only."""
+    ny, nx = grid_shape()
+    mem = gdal.GetDriverByName('MEM').Create('', nx, ny, 1, gdal.GDT_Byte)
+    mem.SetGeoTransform(geotransform())
+    srs = osr.SpatialReference()
+    srs.SetFromUserInput(UTM)
+    mem.SetProjection(srs.ExportToWkt())
+    gdal.Rasterize(mem, str(vector), burnValues=[1], allTouched=all_touched)
+    return mem.GetRasterBand(1).ReadAsArray().astype(bool)
+
+
+def connected_to_edge(mask):
+    """The cells of `mask` connected (4-neighbour) to the grid edge."""
+    seed = np.zeros_like(mask)
+    seed[0, :], seed[-1, :], seed[:, 0], seed[:, -1] = mask[0, :], mask[-1, :], mask[:, 0], mask[:, -1]
+    return grow(seed, mask)
+
+
+def grow(seed, mask):
+    """The cells of `mask` connected (4-neighbour) to `seed`, by repeated dilation."""
+    seed = seed & mask
+    while True:
+        grown = seed.copy()
+        grown[1:, :] |= seed[:-1, :]
+        grown[:-1, :] |= seed[1:, :]
+        grown[:, 1:] |= seed[:, :-1]
+        grown[:, :-1] |= seed[:, 1:]
+        grown &= mask
+        if (grown == seed).all():
+            return seed
+        seed = grown
+
+
+def osm_to_geojson(src, dst, height=False):
+    """Overpass JSON (out geom) to GeoJSON polygons; buildings get a `height` in metres."""
+    elements = json.loads(src.read_text())['elements']
+    features = []
+
+    def ring(geom):
+        coords = [[round(p['lon'], 7), round(p['lat'], 7)] for p in geom]
+        if len(coords) >= 3 and coords[0] != coords[-1]:
+            coords.append(coords[0])
+        return coords if len(coords) >= 4 else None
+
+    for e in elements:
+        tags = e.get('tags', {})
+        polys = []
+        if e['type'] == 'way' and 'geometry' in e:
+            r = ring(e['geometry'])
+            if r:
+                polys.append([r])
+        elif e['type'] == 'relation':
+            outers = [ring(m['geometry']) for m in e.get('members', []) if m.get('role') == 'outer' and 'geometry' in m]
+            polys.extend([[r] for r in outers if r])
+        if not polys:
+            continue
+        props = {'name': tags.get('name')}
+        if height:
+            h = None
+            for key in ('height', 'building:height'):
+                try:
+                    h = float(str(tags.get(key, '')).replace('m', '').strip())
+                    break
+                except ValueError:
+                    pass
+            if h is None:
+                try:
+                    h = float(tags.get('building:levels', '')) * 3.2
+                except ValueError:
+                    h = 10.0
+            props = {'height': round(max(h, 3.0), 1)}
+        geom = {'type': 'Polygon', 'coordinates': polys[0]} if len(polys) == 1 else \
+            {'type': 'MultiPolygon', 'coordinates': polys}
+        features.append({'type': 'Feature', 'properties': props, 'geometry': geom})
+    dst.write_text(json.dumps({'type': 'FeatureCollection', 'features': features}, separators=(',', ':')))
+    log(f'{dst.name}: {len(features)} features')
+
+
+def prepare_inputs(force):
+    RAW.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
+    dem_path = RAW / 'dem5.tif'
+    if force or not dem_path.exists():
+        log('warping the USGS 1 m DEM to 5 m')
+        gdal.Warp(str(dem_path), [f'/vsicurl/{u}' for u in DEM_TILES], dstSRS=UTM, outputBounds=EXTENT,
+                  xRes=CELL, yRes=CELL, resampleAlg='average', multithread=True,
+                  creationOptions=['COMPRESS=DEFLATE', 'TILED=YES'])
+    fetch(NOAA, RAW / 'battery_sandy.csv')
+    fetch(OVERPASS, RAW / 'buildings.osm.json',
+          f'[out:json][timeout:180];(way["building"]({BBOX});relation["building"]({BBOX}););out geom;')
+    fetch(OVERPASS, RAW / 'escr_parks.osm.json',
+          '[out:json][timeout:60];way["leisure"="park"]["name"~"East River Park|Stuyvesant Cove"](40.70,-73.99,40.75,-73.96);out geom;')
+    if force or not (OUT / 'buildings.geojson').exists():
+        osm_to_geojson(RAW / 'buildings.osm.json', OUT / 'buildings.geojson', height=True)
+    if force or not (OUT / 'escr.geojson').exists():
+        osm_to_geojson(RAW / 'escr_parks.osm.json', OUT / 'escr.geojson')
+
+
+def model_grids():
+    ds = gdal.Open(str(RAW / 'dem5.tif'))
+    band = ds.GetRasterBand(1)
+    z = band.ReadAsArray().astype(np.float32)
+    nodata = band.GetNoDataValue()
+    missing = ~np.isfinite(z) | (z < -1e30) | ((z == nodata) if nodata is not None else False)
+    # The DEM is hydro-flattened: rivers and the harbor are flat surfaces near -1.2 to -1.6 m. Open water is every
+    # missing or lower cell connected to the grid edge.
+    sea = connected_to_edge(missing | (z < WATER_BELOW))
+    inland = missing & ~sea
+    z[inland] = 0.0                       # small voids in the land data
+    z[sea] = SEA_BED
+    land = ~sea
+    z[land] = np.maximum(z[land], LAND_FLOOR)
+    # Cell centers only, so that streets keep their width at 5 m.
+    buildings = rasterize(OUT / 'buildings.geojson', all_touched=False) & land
+    z_bare = z.copy()
+    z[buildings] += BUILDING_RISE
+
+    # ESCR: raise the waterfront parks and a two-cell shoreline wall along the East River stretch it protects.
+    parks = rasterize(OUT / 'escr.geojson') & land
+    ny, nx = z.shape
+    lats = np.empty(ny)
+    tr = osr.CoordinateTransformation(_srs(UTM), _srs('EPSG:4326'))
+    for j in range(ny):
+        _lon, lat, _ = tr.TransformPoint(EXTENT[0] + (nx // 2) * CELL, EXTENT[3] - (j + 0.5) * CELL)
+        lats[j] = lat
+    lon_of_col = np.array([tr.TransformPoint(EXTENT[0] + (i + 0.5) * CELL, EXTENT[3] - (ny // 2) * CELL)[0] for i in range(nx)])
+    shore = land & (np.roll(sea, 1, 0) | np.roll(sea, -1, 0) | np.roll(sea, 1, 1) | np.roll(sea, -1, 1))
+    shore |= land & (np.roll(shore, 1, 1) | np.roll(shore, -1, 1) | np.roll(shore, 1, 0) | np.roll(shore, -1, 0))
+    stretch = (lats[:, None] >= ESCR_LAT[0]) & (lats[:, None] <= ESCR_LAT[1]) & (lon_of_col[None, :] > -73.985)
+    escr = (parks | (shore & stretch))
+    z_escr = z.copy()
+    z_escr[escr] = np.maximum(z_escr[escr], ESCR_CREST)
+    log(f'grid {nx} x {ny}: {sea.sum()} open-water cells, {buildings.sum()} building cells, {escr.sum()} ESCR cells')
+    return z, z_escr, sea, buildings, z_bare
+
+
+def _srs(code):
+    s = osr.SpatialReference()
+    s.SetFromUserInput(code)
+    s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    return s
+
+
+def battery_series(offset):
+    rows = (RAW / 'battery_sandy.csv').read_text().strip().splitlines()[1:]
+    out = []
+    for row in rows:
+        stamp, level = row.split(',')[:2]
+        day, hm = stamp.split(' ')
+        h, m = map(int, hm.split(':'))
+        t = (int(day[-2:]) - 29) * 86400 + h * 3600 + m * 60
+        out.append(f'{t} {float(level) + offset:.3f}')
+    return '\n'.join(out) + '\n'
+
+
+def rain_series():
+    lines = [f'{IDA_START + 3600 * i} {v * 25.4:.2f}' for i, v in enumerate(IDA_IN_PER_HOUR)]
+    lines.append(f'{IDA_START + 3600 * len(IDA_IN_PER_HOUR)} 0')
+    return '0 0\n' + '\n'.join(lines) + '\n'
+
+
+def initial_depth(z, sea, buildings, level):
+    """Still water at the first boundary level, on land that is lower and connected to open water, so the run does not
+    start with a dam-break wave over land that the harbor already covers."""
+    eta0 = float(level.split()[1]) if level.split()[0] == '0' else float(np.interp(T0, *zip(*[map(float, l.split()) for l in level.strip().splitlines()])))
+    wet = grow(sea, sea | ((z < eta0) & ~buildings))
+    return np.where(wet & ~sea, eta0 - z, 0).astype(np.float32)
+
+
+def run(name, z, sea, level, rain=None, sink=0.0, frames=False, buildings=None):
+    work = RAW / 'runs'
+    work.mkdir(exist_ok=True)
+    prefix = work / name
+    if (work / f'{name}.hmax').exists() and (not frames or (work / f'{name}.frames').exists()):
+        return prefix
+    ny, nx = z.shape
+    z.astype(np.float32).tofile(work / f'{name}.dem')
+    sea.astype(np.uint8).tofile(work / f'{name}.sea')
+    (work / f'{name}.level').write_text(level)
+    buildings.astype(np.uint8).tofile(work / f'{name}.roof')
+    initial_depth(z, sea, buildings, level).tofile(work / f'{name}.init')
+    cfg = [f'nx {nx}', f'ny {ny}', f'dx {CELL}', f'dem {prefix}.dem', f'sea {prefix}.sea', f't0 {T0}', f't1 {T1}',
+           f'level {prefix}.level', f'roof {prefix}.roof', f'init {prefix}.init', f'manning {MANNING}', f'frame_every {FRAME_EVERY if frames else 0}', f'out {prefix}']
+    if rain:
+        (work / f'{name}.rain').write_text(rain)
+        cfg += [f'rain {prefix}.rain', f'sink {sink}']
+    (work / f'{name}.cfg').write_text('\n'.join(cfg) + '\n')
+    log('running', name)
+    subprocess.run([str(SIM), str(work / f'{name}.cfg')], check=True)
+    for ext in ('dem', 'sea', 'roof', 'init'):
+        (work / f'{name}.{ext}').unlink()
+    return prefix
+
+
+def to_cog(arrays, path, descriptions, band_interleave=False):
+    """Warp UTM grids to a Web Mercator COG; dry cells are NaN (Autark's default no-data)."""
+    tmp = path.with_suffix('.utm.tif')
+    write_grid(tmp, arrays, nodata=float('nan'))
+    ds = gdal.Open(str(tmp), gdal.GA_Update)
+    for i, d in enumerate(descriptions):
+        ds.GetRasterBand(i + 1).SetDescription(d)
+    ds = None
+    gdal.Warp(str(path), str(tmp), dstSRS='EPSG:3857', xRes=CELL, yRes=CELL, resampleAlg='near', format='COG',
+              srcNodata='nan', dstNodata='nan',
+              creationOptions=['COMPRESS=DEFLATE', 'PREDICTOR=YES', 'BLOCKSIZE=256', 'OVERVIEW_RESAMPLING=NEAREST']
+              # Frames are read one band at a time, so store each band's blocks apart.
+              + (['INTERLEAVE=BAND'] if band_interleave else []))
+    tmp.unlink()
+
+
+def products(name, prefix, ny, nx, sea):
+    hmax = np.fromfile(f'{prefix}.hmax', np.float32).reshape(ny, nx)
+    vmax = np.fromfile(f'{prefix}.vmax', np.float32).reshape(ny, nx)
+    wet = (hmax >= FLOOD_MIN) & ~sea
+    depth = np.where(wet, hmax, np.nan).astype(np.float32)
+    speed = np.where(wet, np.minimum(vmax, 10.0), np.nan).astype(np.float32)
+    vul = np.where(wet, vulnerability(hmax, vmax), np.nan).astype(np.float32)
+    path = OUT / f'{name}.tif'
+    to_cog([depth, speed, vul], path, ['max depth (m)', 'max velocity (m/s)', 'vulnerability class'])
+    stats = {'floodedKm2': round(float(wet.sum()) * CELL * CELL / 1e6, 3),
+             'p99Depth': round(float(np.nanpercentile(depth, 99)) if wet.any() else 0, 2),
+             'p95Velocity': round(float(np.nanpercentile(speed, 95)) if wet.any() else 0, 2),
+             'classKm2': [round(float((vul == c).sum()) * CELL * CELL / 1e6, 3) for c in (1, 2, 3, 4)]}
+    log(name, stats)
+    return path.name, stats
+
+
+def frame_products(name, prefix, ny, nx, sea):
+    raw = np.fromfile(f'{prefix}.frames', np.float32)
+    count = raw.size // (ny * nx)
+    frames = raw.reshape(count, ny, nx)
+    arrays = [np.where((f >= FLOOD_MIN) & ~sea, f, np.nan).astype(np.float32) for f in frames]
+    path = OUT / f'{name}-frames.tif'
+    to_cog(arrays, path, [f'depth at +{i * FRAME_EVERY // 60} min' for i in range(count)], band_interleave=True)
+    return path.name, count
+
+
+def scenarios():
+    """Every run: id, label, driver, sea level, ESCR, and how to force it."""
+    out = []
+    for slr, offset in SLR.items():
+        for escr in (False, True):
+            out.append({'driver': 'coastal', 'slr': slr, 'escr': escr, 'level': battery_series(offset),
+                        'frames': not escr and slr in ('current', '2080')})
+    out.append({'driver': 'pluvial', 'slr': 'current', 'escr': False, 'level': f'0 {PLUVIAL_LEVEL}\n', 'rain': rain_series(),
+                'sink': DRAINAGE_IN_PER_HOUR * 25.4, 'frames': True})
+    for escr in (False, True):
+        out.append({'driver': 'compound', 'slr': 'current', 'escr': escr, 'level': battery_series(0.0), 'rain': rain_series(),
+                    'sink': 0.0, 'frames': False})
+    for s in out:
+        s['id'] = f"nyc-{s['driver']}-{s['slr']}{'-escr' if s['escr'] else ''}"
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--force', action='store_true', help='redo inputs and runs')
+    parser.add_argument('--only', help='run only scenarios whose id contains this text')
+    parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='model runs at once')
+    args = parser.parse_args()
+    if not SIM.exists():
+        subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
+    prepare_inputs(args.force)
+    z, z_escr, sea, buildings, z_bare = model_grids()
+    ny, nx = z.shape
+    if args.force or not (OUT / 'nyc-dem.tif').exists():
+        to_cog([np.where(sea, np.nan, z_bare).astype(np.float32)], OUT / 'nyc-dem.tif', ['ground elevation (m NAVD88)'])
+
+    catalog_path = OUT / 'scenarios.json'
+    catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else None
+    entries = {s['id']: s for s in (catalog['regions'][0]['scenarios'] if catalog else [])}
+    chosen = [s for s in scenarios() if not args.only or args.only in s['id']]
+    if args.force:
+        for s in chosen:
+            for f in (RAW / 'runs').glob(f"{s['id']}.*"):
+                f.unlink()
+    # Each run is one single-threaded process; run several at once.
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        prefixes = list(pool.map(lambda s: run(s['id'], z_escr if s['escr'] else z, sea, s['level'], s.get('rain'),
+                                               s.get('sink', 0.0), s['frames'], buildings), chosen))
+    for s, prefix in zip(chosen, prefixes):
+        file, stats = products(s['id'], prefix, ny, nx, sea)
+        entry = {'id': s['id'], 'driver': s['driver'], 'slr': s['slr'], 'escr': s['escr'], 'file': file, 'stats': stats}
+        if s['frames']:
+            frames, count = frame_products(s['id'], prefix, ny, nx, sea)
+            entry['frames'] = {'file': frames, 'count': count, 'every': FRAME_EVERY, 'start': '2012-10-29T21:00Z'
+                               if s['driver'] != 'pluvial' else None}
+        entries[s['id']] = entry
+
+    order = [s['id'] for s in scenarios()]
+    catalog = {
+        'about': 'Illustrative runs of a local-inertial flood model on open data; not calibrated. Replace or extend with '
+                 'model outputs (HEC-RAS, PRIMo, ...) by adding entries that point at their COGs.',
+        'variables': {
+            'depth': {'band': 0, 'label': 'Maximum flood depth', 'unit': 'm'},
+            'velocity': {'band': 1, 'label': 'Maximum flow velocity', 'unit': 'm/s'},
+            'vulnerability': {'band': 2, 'label': 'Physical vulnerability', 'unit': 'class'},
+        },
+        'regions': [{
+            'id': 'nyc', 'label': 'New York City, Lower Manhattan',
+            'view': {'center': [-73.993, 40.721], 'zoom': 14.2, 'pitch': 55, 'bearing': -29},
+            'dem': 'nyc-dem.tif', 'buildings': 'buildings.geojson', 'protection': 'escr.geojson',
+            'locations': [
+                {'label': 'Battery Park', 'center': [-74.0158, 40.7035], 'zoom': 16.3},
+                {'label': 'Financial District, Water St', 'center': [-74.0075, 40.7055], 'zoom': 16.5},
+                {'label': 'South Street Seaport', 'center': [-74.0030, 40.7066], 'zoom': 16.5},
+                {'label': 'East Village, Baruch Houses', 'center': [-73.9775, 40.7175], 'zoom': 16.2},
+                {'label': 'Con Edison East River complex', 'center': [-73.9735, 40.7285], 'zoom': 16.3},
+                {'label': 'Stuyvesant Town', 'center': [-73.9775, 40.7317], 'zoom': 16},
+                {'label': 'Tribeca, West Side Hwy', 'center': [-74.0125, 40.7190], 'zoom': 16.2},
+            ],
+            'scenarios': [entries[i] for i in order if i in entries],
+        }],
+    }
+    catalog_path.write_text(json.dumps(catalog, indent=1))
+    log('wrote', catalog_path)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,21 @@
+{
+  "name": "geoflood-autark",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test tests/*.test.mjs",
+    "prepare-data": "python3 scripts/prepare.py"
+  },
+  "dependencies": {
+    "@urban-toolkit/autk-core": "file:../autark/autk-core",
+    "@urban-toolkit/autk-map": "file:../autark/autk-map"
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.11",
+    "typescript": "^6.0.2",
+    "vite": "^8.0.8"
+  }
+}

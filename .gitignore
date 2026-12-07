@@ -1,0 +1,8 @@
+node_modules
+dist
+data-raw
+scripts/flood-sim
+public/data/*.tif
+public/data/buildings.geojson
+.DS_Store
+__pycache__
