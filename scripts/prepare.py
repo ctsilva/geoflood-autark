@@ -449,17 +449,6 @@ def main():
     args = parser.parse_args()
     global KEEP_INPUTS
     KEEP_INPUTS = args.keep_inputs
-    global SOLVER
-    solver = args.solver or ('julia' if shutil.which('julia') else 'c')
-    if solver == 'julia':
-        # Runs share the cores: each gets its part as threads.
-        threads = max(1, (os.cpu_count() or 2) // args.jobs)
-        SOLVER = ['julia', f'--threads={threads}', str(SIM_JL)]
-    else:
-        if not SIM.exists():
-            subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
-        SOLVER = [str(SIM)]
-    log('solver:', ' '.join(SOLVER))
     prepare_inputs(args.force)
     z, z_escr, sea, buildings, z_bare = model_grids()
     ny, nx = z.shape
@@ -470,12 +459,24 @@ def main():
     catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else None
     entries = {s['id']: s for s in (catalog['regions'][0]['scenarios'] if catalog else [])}
     chosen = [s for s in scenarios() if not args.only or args.only in s['id']]
+    jobs = max(1, min(args.jobs, len(chosen)))
+    global SOLVER
+    solver = args.solver or ('julia' if shutil.which('julia') else 'c')
+    if solver == 'julia':
+        # Runs share the cores: each gets its part as threads (all of them when there is one run).
+        threads = max(1, (os.cpu_count() or 2) // jobs)
+        SOLVER = ['julia', f'--threads={threads}', str(SIM_JL)]
+    else:
+        if not SIM.exists():
+            subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
+        SOLVER = [str(SIM)]
+    log('solver:', ' '.join(SOLVER), f'({jobs} runs at once)')
     if args.force:
         for s in chosen:
             for f in (RAW / 'runs').glob(f"{s['id']}.*"):
                 f.unlink()
-    # Each run is one single-threaded process; run several at once.
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+    # Each run is one process (multithreaded with Julia); run several at once.
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
         prefixes = list(pool.map(lambda s: run(s['id'], z_escr if s['escr'] else z, sea, s['level'], s.get('rain'),
                                                s.get('sink', 0.0), s['frames'], buildings), chosen))
     for s, prefix in zip(chosen, prefixes):
