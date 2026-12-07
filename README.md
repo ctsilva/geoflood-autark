@@ -45,6 +45,43 @@ Switch `package.json` to the published version once a release has them.
 | Animated flood evolution | Depth frames as bands of one COG, read six at a time; within those six the player only changes the band the GPU reads |
 | Location drop-down | Fly-to views from the catalog, plus saved views, Back and Forward, and the paper's figures as views |
 
+### Flood rasters without a tile server
+
+The largest difference from GeoFlood Studio is where the flood rasters become pixels. GeoFlood Studio serves them
+through TiTiler, a tile server that reads each raster, colors it and sends the browser finished images. Here each
+scenario is a Cloud Optimized GeoTIFF (COG): a GeoTIFF stored as small tiles with lower-resolution overviews and an
+index at the start, so a reader can fetch only the tiles on screen with HTTP range requests. Autark's COG reader does
+that in the browser, and the GPU colors the raw values. What follows from it:
+
+- The whole site is static files. `public/data` can be served from anything that supports range requests and CORS
+  (S3, GitHub Pages, Vite's dev server); there is no server process to run or scale.
+- The browser holds the values, not a picture of them. Switching between depth, velocity and vulnerability changes the
+  color style of tiles already loaded, and a click reads the exact values at that point from the COG.
+- Colors and thresholds live in `src/styles.ts`, on the client, rather than in tile requests to a server.
+- The cost: it needs WebGPU, and Autark reads every band of a source for each tile, which is why the animation frames
+  are read six bands at a time (`src/frames.ts`).
+
+### What Autark does, and what is left to write
+
+The viewer is about 1,100 lines of TypeScript with no framework and no dependency besides `autk-map` and `autk-core`,
+because the hard parts are Autark's:
+
+| Autark | Calls here |
+| --- | --- |
+| WebGPU rendering of a map, in 3D over terrain or flat | `new AutkMap`, `init`, `loadTerrain`, `removeTerrain`, `draw` |
+| Basemap and terrain tiles from public sources | `loadTiles` with `TILE_SOURCES`, `loadTerrain` with `TERRAIN_TILE_SOURCES` |
+| GeoJSON as extruded buildings or styled polygons, and a highlighted geometry (the clicked point) | `loadCollection`, `updateRenderInfo`, `setGeometryHighlight` |
+| Reading COGs by range requests, with tile caching | `createCogTileSource`, `loadTiles`, `getTileStats` |
+| Coloring raster bands on the GPU, and recoloring loaded tiles | the `colorStyle` of `loadTiles`, `setRasterColorStyle` |
+| Reading raster values at a screen position | `identifyRasterTile` |
+| Camera, picking and view events | `getView`, `setView`, `flyTo`, `screenToLonLat`, `lonLatToScreen`, `MapRuntimeEvent` |
+
+That is about twenty calls. What remains in this repo is the application: the scenario catalog and the controls that
+choose from it, keeping two maps' cameras together, swapping flood layers without a blank frame, stepping the
+animation, the point card and its human-depth figure, and the view in the URL. Where the viewer needed something Autark
+lacked, it was added to Autark rather than worked around here: `setRasterColorStyle`, for instance, is what lets a layer
+or frame change without reading the data again (see Running for the branch).
+
 ### Views, links and the paper's figures
 
 The address bar always holds the whole view: scenarios, layer, split, 2D or 3D, animation frame, camera and inspected
