@@ -227,3 +227,18 @@ its view, locations and scenarios.
 | `scripts/flood-sim.jl` | The local-inertial flood model, in Julia (multithreaded) |
 | `scripts/flood-sim.c` | The same model in C |
 | `tests/` | Node tests of the modules above |
+
+## License and acknowledgements
+
+MIT (see `LICENSE`). Copyright (c) 2026 Claudio Silva and New York University. Developed by the OSCUR team at
+[VIDA-NYU](https://github.com/VIDA-NYU).
+
+This work was done as part of [OSCUR](https://oscur.org/), the Open-Source Cyberinfrastructure for Urban Computing
+project, supported by the National Science Foundation under Awards
+[#2411221](https://www.nsf.gov/awardsearch/show-award/?AWD_ID=2411221),
+[#2411222](https://www.nsf.gov/awardsearch/show-award/?AWD_ID=2411222) and
+[#2411223](https://www.nsf.gov/awardsearch/show-award/?AWD_ID=2411223). Any opinions, findings, and conclusions or
+recommendations expressed in this material are those of the authors and do not necessarily reflect the views of the
+National Science Foundation.
+
+<a href="https://oscur.org/"><img src="docs/images/oscur-logo-gray.png" alt="OSCUR: Open-Source Cyberinfrastructure for Urban Computing" width="220"></a>
