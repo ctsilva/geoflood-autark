@@ -49,6 +49,8 @@ export interface Region {
   buildings?: string;
   /** Polygons of the protective infrastructure, drawn when a scenario has it. */
   protection?: string;
+  /** The wall of the protective infrastructure, with its tie-ins to high ground, drawn as a red line. */
+  wall?: string;
   locations: Location[];
   figures?: FigureView[];
   scenarios: Scenario[];

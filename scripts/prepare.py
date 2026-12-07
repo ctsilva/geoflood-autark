@@ -56,6 +56,7 @@ LAND_FLOOR = -1.0        # m; deeper land pits (excavations, ramps) are raised t
 SEA_BED = -3.0           # m; open water depth below which the bed is not modelled
 ESCR_CREST = 5.0         # m NAVD88, the raised park and floodwall crest used here
 ESCR_LAT = (40.7105, 40.7395)                       # Montgomery St to E 25th St
+MANHATTAN_SEED = (-73.9973, 40.7308)                 # Washington Square, a cell on Manhattan's land
 MANNING = 0.035
 T0 = 21 * 3600                                      # 2012-10-29 21:00 UTC, as seconds from 2012-10-29 00:00 UTC
 T1 = 29 * 3600                                      # 2012-10-30 05:00 UTC
@@ -279,11 +280,49 @@ def model_grids():
     shore = land & (np.roll(sea, 1, 0) | np.roll(sea, -1, 0) | np.roll(sea, 1, 1) | np.roll(sea, -1, 1))
     shore |= land & (np.roll(shore, 1, 1) | np.roll(shore, -1, 1) | np.roll(shore, 1, 0) | np.roll(shore, -1, 0))
     stretch = (lats[:, None] >= ESCR_LAT[0]) & (lats[:, None] <= ESCR_LAT[1]) & (lon_of_col[None, :] > -73.985)
-    escr = (parks | (shore & stretch))
+    # Manhattan only: the same latitudes and longitudes also take in part of the Brooklyn shore.
+    seed = np.zeros_like(land)
+    seed[_cell(*MANHATTAN_SEED)] = True
+    manhattan = grow(seed, land)
+    escr = (parks | (shore & stretch)) & manhattan
+    # Close the line at both ends, so water cannot go around them: from the last wall cell of the northern and southern
+    # rows, a two-cell tie-in runs west until the ground has been above the crest for three cells. In the north it
+    # follows E 25th St from the FDR Drive to First Avenue (330 m); in the south it runs inland of the waterfront from
+    # Montgomery St to near the Brooklyn Bridge (1.7 km), where the Two Bridges project continues ESCR's line.
+    rows = np.where(escr.any(1))[0]
+    for r in (rows.min(), rows.max()):
+        c, high = np.where(escr[r])[0].min(), 0
+        while c > 0 and high < 3:
+            escr[max(r - 1, 0):r + 1, c] |= manhattan[max(r - 1, 0):r + 1, c]
+            high = high + 1 if z_bare[r, c] >= ESCR_CREST else 0
+            c -= 1
     z_escr = z.copy()
     z_escr[escr] = np.maximum(z_escr[escr], ESCR_CREST)
     log(f'grid {nx} x {ny}: {sea.sum()} open-water cells, {buildings.sum()} building cells, {escr.sum()} ESCR cells')
     return z, z_escr, sea, buildings, z_bare
+
+
+def write_wall(z, z_escr, path):
+    """The ESCR cells outside the two parks (the shoreline wall and the tie-ins) as GeoJSON polygons, to draw."""
+    wall = (z_escr != z) & ~rasterize(OUT / 'escr.geojson')
+    grid = gdal.GetDriverByName('MEM').Create('', wall.shape[1], wall.shape[0], 1, gdal.GDT_Byte)
+    grid.SetGeoTransform(geotransform())
+    grid.SetProjection(_srs(UTM).ExportToWkt())
+    grid.GetRasterBand(1).WriteArray(wall.astype(np.uint8))
+    shapes = ogr.GetDriverByName('Memory').CreateDataSource('')
+    layer = shapes.CreateLayer('wall', _srs(UTM), ogr.wkbPolygon)
+    layer.CreateField(ogr.FieldDefn('wall', ogr.OFTInteger))
+    gdal.Polygonize(grid.GetRasterBand(1), grid.GetRasterBand(1), layer, 0)
+    path.unlink(missing_ok=True)
+    gdal.VectorTranslate(str(path), shapes, format='GeoJSON', dstSRS='EPSG:4326', layerName='wall',
+                         layerCreationOptions=['COORDINATE_PRECISION=6'])
+    log(f'wrote {path.name}: {layer.GetFeatureCount()} polygons')
+
+
+def _cell(lon, lat):
+    """The grid row and column of a longitude and latitude."""
+    x, y, _ = osr.CoordinateTransformation(_srs('EPSG:4326'), _srs(UTM)).TransformPoint(lon, lat)
+    return int((EXTENT[3] - y) // CELL), int((x - EXTENT[0]) // CELL)
 
 
 def _srs(code):
@@ -426,26 +465,27 @@ FIGURES = [
      'note': 'The same view with 1.91 m of sea level rise (NPCC4 90th percentile).',
      'hash': figure_hash('coastal.2100', cam=LES)},
     {'label': 'Fig. 6: Split view, 2080 without and with ESCR',
-     'note': 'In the paper ESCR keeps the East Village dry. In these runs the 2080 peak (4.9 m) almost reaches the 5.0 m '
-             'crest and water still reaches the East Village with ESCR in place, so the two sides differ little.',
+     'note': 'With ESCR the East Village stays dry, as in the paper: the 2080 peak (4.9 m) stays just under the 5.0 m '
+             'crest. The red line is the wall with its tie-ins to high ground at both ends.',
      'hash': figure_hash('coastal.2080', right='coastal.2080.escr', cam=(-73.97600, 40.72200, 14.60, 60.0, 10.0))},
     {'label': 'Fig. 7: Point information, Church St',
      'note': 'The point clicked in the paper (-74.00802, 40.71720). The paper does not name the scenario; this is 2080. '
              'Switch the layer to velocity and vulnerability for panels c and d.',
      'hash': figure_hash('coastal.2080', cam=(-74.00800, 40.71640, 17.40, 50.0, 30.0), point=(-74.00802, 40.71720))},
     {'label': 'Fig. 14: Baruch Houses, 2050, depth',
-     'note': 'Sandy with 2050 sea level, without and with ESCR. In these runs ESCR lowers the depth at the Baruch Houses '
-             '(1.7 to 1.3 m) but does not keep them dry as in the paper; at today\'s sea level it does.',
+     'note': 'Sandy with 2050 sea level, without and with ESCR. Without it the Baruch Houses flood by about 1.7 m; with '
+             'it they stay dry, as in the paper.',
      'hash': figure_hash('coastal.2050', right='coastal.2050.escr', cam=BARUCH)},
     {'label': 'Fig. 14: Baruch Houses, 2050, vulnerability',
      'note': 'The same comparison by vulnerability class (V3 and V4 are the high-risk classes).',
      'hash': figure_hash('coastal.2050', right='coastal.2050.escr', layer='vulnerability', cam=BARUCH)},
     {'label': 'Fig. 15: Con Edison complex, today, without and with ESCR',
-     'note': 'With ESCR the plant stays dry at today\'s sea level, as in the paper, though streets west of it still flood.',
+     'note': 'Without ESCR the plant floods by about 0.7 m at today\'s sea level; with it the plant stays dry, as in the '
+             'paper.',
      'hash': figure_hash('coastal.current', right='coastal.current.escr', cam=CON_ED)},
     {'label': 'Fig. 15: Con Edison complex, 2080, without and with ESCR',
-     'note': 'In the paper ESCR also keeps the plant dry in 2080. In these runs it does not: the plant floods by about '
-             '2 m either way.',
+     'note': 'Without ESCR the plant floods by about 2.1 m in 2080; with it the plant stays dry, as in the paper. (In 2100 '
+             'the 5.35 m peak tops the 5.0 m crest.)',
      'hash': figure_hash('coastal.2080', right='coastal.2080.escr', cam=CON_ED)},
 ]
 
@@ -482,6 +522,7 @@ def main():
     prepare_inputs(args.force)
     z, z_escr, sea, buildings, z_bare = model_grids()
     ny, nx = z.shape
+    write_wall(z, z_escr, OUT / 'escr-wall.geojson')
     if args.force or not (OUT / 'nyc-dem.tif').exists():
         to_cog([np.where(sea, np.nan, z_bare).astype(np.float32)], OUT / 'nyc-dem.tif', ['ground elevation (m NAVD88)'])
 
@@ -531,7 +572,7 @@ def main():
         'regions': [{
             'id': 'nyc', 'label': 'New York City, Lower Manhattan',
             'view': {'center': [-73.993, 40.721], 'zoom': 14.2, 'pitch': 55, 'bearing': -29},
-            'dem': 'nyc-dem.tif', 'buildings': 'buildings.geojson', 'protection': 'escr.geojson',
+            'dem': 'nyc-dem.tif', 'buildings': 'buildings.geojson', 'protection': 'escr.geojson', 'wall': 'escr-wall.geojson',
             'locations': [
                 {'label': 'Battery Park', 'center': [-74.0158, 40.7035], 'zoom': 16.3},
                 {'label': 'Financial District, Water St', 'center': [-74.0075, 40.7055], 'zoom': 16.5},

@@ -60,8 +60,9 @@ The **Views** card saves the current view under a name (in the browser's local s
 to ten views that recreate the NYC figures of the GeoFlood Studio paper: Figures 4a, 5a-c, 6, 7, 14 (depth and
 vulnerability) and 15 (today and 2080). They use the same places, scenarios and layers, framed by eye from the paper's
 images, and each comes with a note on what to compare. Because the flood results here come from a different model,
-the images resemble the paper's rather than reproduce them; where the outcome differs, the note says so (for example,
-in these runs ESCR keeps the Con Edison plant dry at today's sea level but not in 2080). Figures 8 and 9 are left out
+the images resemble the paper's rather than reproduce them, and the notes say what to look for. The ESCR outcomes
+agree with the paper: with ESCR the Baruch Houses and the Con Edison plant stay dry under Sandy at today's sea level,
+in 2050 and in 2080; only the 2100 peak (5.35 m) tops the 5.0 m crest. Figures 8 and 9 are left out
 because their locations cannot be read from the images. The figure views are listed in `scripts/prepare.py`
 (`FIGURES`) and written to the catalog.
 
@@ -94,7 +95,7 @@ harbor level, so the scenario summary gives the 99th percentile depth rather tha
 | Ground elevation | USGS 3DEP 1 m DEM, NY CMPG 2013 (NAVD88), averaged to 5 m |
 | Water level | NOAA CO-OPS, The Battery (8518750), 29-30 October 2012 (Sandy), NAVD88 |
 | Buildings | OpenStreetMap, burned into the grid as obstacles and extruded on the map |
-| ESCR | The East River Park and Stuyvesant Cove park polygons from OpenStreetMap, plus the East River shoreline from Montgomery St to E 25th St, raised to 5.0 m NAVD88 |
+| ESCR | The East River Park and Stuyvesant Cove park polygons from OpenStreetMap, plus the Manhattan shoreline of the East River from Montgomery St to E 25th St, raised to 5.0 m NAVD88. The line is closed at both ends by tie-ins to ground above the crest: 330 m along E 25th St to First Avenue, and 1.7 km inland of the waterfront from Montgomery St to near the Brooklyn Bridge, where the Two Bridges project continues it. Without them the water went around the ends of the wall |
 
 Scenarios (as in GeoFlood Studio's NYC set; Table 4 of the paper):
 
@@ -116,7 +117,7 @@ thresholds:
 | V4 | Adults' lives are in danger | otherwise |
 
 Generated files are not in git: `data-raw/` (downloads and model runs) and `public/data/*.tif`, `buildings.geojson`.
-`scenarios.json` and `escr.geojson` are.
+`scenarios.json`, `escr.geojson` and `escr-wall.geojson` (the wall and its tie-ins, drawn in red) are.
 
 ## The flood simulator
 
@@ -141,7 +142,7 @@ the north, no header) and the time series are text files.
 | Key | Contents | Here, from `prepare.py` |
 | --- | --- | --- |
 | `nx`, `ny`, `dx` | Grid columns, rows and cell size (m) | 1120 × 1600 cells of 5 m: x 582000–587600, y 4505200–4513200 in UTM 18N, the Battery to 34th Street |
-| `dem` | float32 ground elevation (m) | The USGS 3DEP 1 m DEM averaged to 5 m, NAVD88. Buildings are raised by 30 m so water flows around them; with ESCR, the parks and a two-cell shoreline wall are raised to 5.0 m. Land pits are filled to −1 m |
+| `dem` | float32 ground elevation (m) | The USGS 3DEP 1 m DEM averaged to 5 m, NAVD88. Buildings are raised by 30 m so water flows around them; with ESCR, the parks, a two-cell shoreline wall and its tie-ins are raised to 5.0 m. Land pits are filled to −1 m |
 | `sea` | uint8, 1 = open water | Cells below −0.5 m (the DEM's flattened rivers) or without data, connected to the grid edge; their bed is set to −3 m |
 | `t0`, `t1` | Simulated span (s) | 21:00 to 05:00 UTC, 29–30 October 2012, as seconds from 29 October 00:00 UTC |
 | `level` | `time level` lines (s, m), linearly interpolated: the open-water level | Coastal and compound: the 6-minute NOAA water level at the Battery during Sandy (peak 3.44 m NAVD88 at 01:24 UTC), plus 0.76, 1.47 or 1.91 m of sea level rise. Pluvial: a constant 0.6 m |

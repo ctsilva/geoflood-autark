@@ -13,6 +13,7 @@ export type Mode = '3d' | '2d';
 /** How long a new flood layer may take to load before the old one is removed anyway. */
 const SWAP_WAIT_MS = 2500;
 const PROTECTION = 'protection';
+const WALL = 'protection-wall';
 const BUILDINGS = 'buildings';
 const BASEMAP = 'basemap';
 
@@ -147,14 +148,26 @@ export class Pane {
     }
   }
 
+  /** The protective infrastructure: the raised parks in green and the wall with its tie-ins in red, as in the paper. */
   private async showProtection(on: boolean) {
-    if (on === this.protectionShown || !this.region?.protection) return;
+    const region = this.region;
+    if (on === this.protectionShown || !region?.protection) return;
     this.protectionShown = on;
-    if (!on) { this.map.removeLayer(PROTECTION); return; }
-    const parks = await fetchGeojson(this.region.protection);
+    if (!on) {
+      this.map.removeLayer(PROTECTION);
+      if (region.wall) this.map.removeLayer(WALL);
+      return;
+    }
+    const [parks, wall] = await Promise.all([fetchGeojson(region.protection), region.wall ? fetchGeojson(region.wall) : null]);
+    if (!this.protectionShown) return; // turned off while loading
     this.map.loadCollection(PROTECTION, { collection: parks, sourceCrs: 'EPSG:4326', type: 'polygons' });
     this.map.updateRenderInfo(PROTECTION, { renderInfo: { color: { r: 46, g: 160, b: 67, alpha: 1 }, opacity: 0.55,
-      strokeColor: { r: 200, g: 30, b: 30, alpha: 1 }, borderWidth: 3, showBorders: true } });
+      strokeColor: { r: 30, g: 110, b: 45, alpha: 1 }, borderWidth: 1, showBorders: true } });
+    if (wall) {
+      this.map.loadCollection(WALL, { collection: wall, sourceCrs: 'EPSG:4326', type: 'polygons' });
+      this.map.updateRenderInfo(WALL, { renderInfo: { color: { r: 210, g: 35, b: 35, alpha: 1 }, opacity: 0.95,
+        strokeColor: { r: 210, g: 35, b: 35, alpha: 1 }, borderWidth: 2, showBorders: true } });
+    }
   }
 
   /**
