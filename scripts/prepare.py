@@ -463,8 +463,9 @@ def main():
     global SOLVER
     solver = args.solver or ('julia' if shutil.which('julia') else 'c')
     if solver == 'julia':
-        # Runs share the cores: each gets its part as threads (all of them when there is one run).
-        threads = max(1, (os.cpu_count() or 2) // jobs)
+        # One run takes Julia's own choice, the performance cores: on CPUs with efficiency cores, using those too makes
+        # each step wait for them. Several runs at once share the cores as threads.
+        threads = 'auto' if jobs == 1 else max(1, (os.cpu_count() or 2) // jobs)
         SOLVER = ['julia', f'--threads={threads}', str(SIM_JL)]
     else:
         if not SIM.exists():

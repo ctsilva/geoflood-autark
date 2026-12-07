@@ -51,19 +51,73 @@ readgrid(T, path, nx, ny) = (a = Matrix{T}(undef, nx, ny); read!(path, a); a)
     clamp(qn, -lim, lim)
 end
 
+# The four stages of a time step. Each works one grid row at a time in its own function, and `rows` spreads the rows
+# over the threads: keeping the loop body out of the threading closure lets the compiler optimize it as plain code.
+
+"Run `f(j)` for every row `j` in `range`, on all threads."
+rows(f, range) = Threads.nthreads() == 1 ? foreach(f, range) : (Threads.@threads :static for j in range; f(j); end)
+
+"Set open water in row `j` to the boundary level; return the row's deepest water, which sets the time step."
+function boundary_row!(h, z, sea, eta_b, j)
+    m = 0f0
+    @inbounds for i in axes(h, 1)
+        sea[i, j] && (h[i, j] = max(eta_b - z[i, j], 0f0))
+        m = max(m, h[i, j])
+    end
+    m
+end
+
+"Fluxes across the inner x faces of row `j` (the domain edge is closed), from the previous fluxes `qo`."
+function xflux_row!(q, qo, z, h, n2, dt, dx, j)
+    nx = size(h, 1)
+    @inbounds for i in 2:nx
+        qt = 2 < i < nx ? THETA * qo[i, j] + 0.5f0 * (1f0 - THETA) * (qo[i-1, j] + qo[i+1, j]) : qo[i, j]
+        q[i, j] = face(qt, qo[i, j], z[i-1, j], h[i-1, j], z[i, j], h[i, j], n2, dt, dx)
+    end
+end
+
+"Fluxes across the faces between rows `j - 1` and `j`."
+function yflux_row!(q, qo, z, h, n2, dt, dx, j)
+    ny = size(h, 2)
+    @inbounds for i in axes(h, 1)
+        qt = 2 < j < ny ? THETA * qo[i, j] + 0.5f0 * (1f0 - THETA) * (qo[i, j-1] + qo[i, j+1]) : qo[i, j]
+        q[i, j] = face(qt, qo[i, j], z[i, j-1], h[i, j-1], z[i, j], h[i, j], n2, dt, dx)
+    end
+end
+
+"Update the land depths of row `j` from the fluxes, rain and drainage, and keep the maxima of depth and speed."
+function continuity_row!(h, hmax, vmax, tmax, qx, qy, sea, roof, rain, sink, dt, dx, now, j)
+    @inbounds for i in axes(h, 1)
+        sea[i, j] && continue
+        inflow = qx[i, j] - qx[i+1, j] + qy[i, j] - qy[i, j+1]
+        r = roof[i, j] ? 0f0 : rain - (h[i, j] > 0 ? sink : 0f0)
+        hn = h[i, j] + dt * (inflow / dx + r)
+        hn = hn > 0 ? hn : 0f0
+        h[i, j] = hn
+        hn > hmax[i, j] && (hmax[i, j] = hn; tmax[i, j] = now)
+        if hn > HREPORT
+            u = 0.5f0 * (qx[i, j] + qx[i+1, j]) / hn
+            v = 0.5f0 * (qy[i, j] + qy[i, j+1]) / hn
+            vmax[i, j] = max(vmax[i, j], sqrt(u * u + v * v))
+        end
+    end
+end
+
+readmask(path, nx, ny) = Matrix{Bool}(readgrid(UInt8, path, nx, ny) .!= 0)
+
 function simulate(cfg)
     nx, ny, dx = parse(Int, cfg["nx"]), parse(Int, cfg["ny"]), parse(Float64, cfg["dx"])
     t0, t1 = parse(Float64, cfg["t0"]), parse(Float64, cfg["t1"])
-    sink = parse(Float64, get(cfg, "sink", "0"))
+    sink = Float32(parse(Float64, get(cfg, "sink", "0")) / 1000 / 3600)    # mm/h to m/s
     n2 = Float32(parse(Float64, get(cfg, "manning", "0.035"))^2)
     frame_every = parse(Float64, get(cfg, "frame_every", "0"))
     out = cfg["out"]
     z = readgrid(Float32, cfg["dem"], nx, ny)
-    sea = readgrid(UInt8, cfg["sea"], nx, ny) .!= 0
-    roof = haskey(cfg, "roof") ? readgrid(UInt8, cfg["roof"], nx, ny) .!= 0 : falses(nx, ny)
+    sea = readmask(cfg["sea"], nx, ny)
+    roof = haskey(cfg, "roof") ? readmask(cfg["roof"], nx, ny) : zeros(Bool, nx, ny)
     h = haskey(cfg, "init") ? readgrid(Float32, cfg["init"], nx, ny) : zeros(Float32, nx, ny)
     level = series(cfg["level"])
-    rain = haskey(cfg, "rain") ? series(cfg["rain"]) : nothing
+    rain = haskey(cfg, "rain") ? series(cfg["rain"]) : ([0.0], [0.0])
 
     hmax, vmax, tmax = zeros(Float32, nx, ny), zeros(Float32, nx, ny), fill(NaN32, nx, ny)
     qx, qy = zeros(Float32, nx + 1, ny), zeros(Float32, nx, ny + 1)
@@ -74,56 +128,18 @@ function simulate(cfg)
     frames, next_frame, t, steps = 0, t0, t0, 0
 
     while t < t1
-        # Open water follows the boundary level; the deepest water sets the time step.
         eta_b = Float32(interp(level, t))
-        Threads.@threads :static for j in 1:ny
-            m = 0f0
-            @inbounds for i in 1:nx
-                sea[i, j] && (h[i, j] = max(eta_b - z[i, j], 0f0))
-                m = max(m, h[i, j])
-            end
-            rowmax[j] = m
-        end
-        dt = 0.7 * dx / sqrt(Float64(G) * max(Float64(maximum(rowmax)), 0.1))
+        rows(j -> rowmax[j] = boundary_row!(h, z, sea, eta_b, j), 1:ny)
+        hdeep = maximum(rowmax)
+        dt = 0.7 * dx / sqrt(Float64(G) * max(Float64(hdeep), 0.1))
         frame_every > 0 && t + dt > next_frame > t && (dt = next_frame - t)
         dt = min(dt, t1 - t)
-        fdt = Float32(dt)
-
-        # Fluxes across inner faces (the domain edge is closed).
         copyto!(qxo, qx); copyto!(qyo, qy)
-        Threads.@threads :static for j in 1:ny
-            @inbounds for i in 2:nx
-                qt = 2 < i < nx ? THETA * qxo[i, j] + 0.5f0 * (1f0 - THETA) * (qxo[i-1, j] + qxo[i+1, j]) : qxo[i, j]
-                qx[i, j] = face(qt, qxo[i, j], z[i-1, j], h[i-1, j], z[i, j], h[i, j], n2, fdt, fdx)
-            end
-        end
-        Threads.@threads :static for j in 2:ny
-            @inbounds for i in 1:nx
-                qt = 2 < j < ny ? THETA * qyo[i, j] + 0.5f0 * (1f0 - THETA) * (qyo[i, j-1] + qyo[i, j+1]) : qyo[i, j]
-                qy[i, j] = face(qt, qyo[i, j], z[i, j-1], h[i, j-1], z[i, j], h[i, j], n2, fdt, fdx)
-            end
-        end
-
-        # Continuity, rain and drainage, and the maxima.
-        rain_ms = rain === nothing ? 0f0 : Float32(step_value(rain, t) / 1000 / 3600)
-        sink_ms = Float32(sink / 1000 / 3600)
-        now = Float32(t + dt - t0)
-        Threads.@threads :static for j in 1:ny
-            @inbounds for i in 1:nx
-                sea[i, j] && continue
-                inflow = qx[i, j] - qx[i+1, j] + qy[i, j] - qy[i, j+1]
-                r = roof[i, j] ? 0f0 : rain_ms - (h[i, j] > 0 ? sink_ms : 0f0)
-                hn = h[i, j] + fdt * (inflow / fdx + r)
-                hn = hn > 0 ? hn : 0f0
-                h[i, j] = hn
-                hn > hmax[i, j] && (hmax[i, j] = hn; tmax[i, j] = now)
-                if hn > HREPORT
-                    u = 0.5f0 * (qx[i, j] + qx[i+1, j]) / hn
-                    v = 0.5f0 * (qy[i, j] + qy[i, j+1]) / hn
-                    vmax[i, j] = max(vmax[i, j], sqrt(u * u + v * v))
-                end
-            end
-        end
+        fdt, now = Float32(dt), Float32(t + dt - t0)
+        rows(j -> xflux_row!(qx, qxo, z, h, n2, fdt, fdx, j), 1:ny)
+        rows(j -> yflux_row!(qy, qyo, z, h, n2, fdt, fdx, j), 2:ny)
+        rain_ms = Float32(step_value(rain, t) / 1000 / 3600)
+        rows(j -> continuity_row!(h, hmax, vmax, tmax, qx, qy, sea, roof, rain_ms, sink, fdt, fdx, now, j), 1:ny)
         t += dt; steps += 1
 
         if frame_every > 0 && t >= next_frame - 1e-6

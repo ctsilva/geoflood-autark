@@ -122,7 +122,12 @@ Generated files are not in git: `data-raw/` (downloads and model runs) and `publ
 
 The model exists twice, with the same inputs and outputs: `scripts/flood-sim.jl` in Julia, multithreaded, and
 `scripts/flood-sim.c`, a single C file with no dependencies beyond the C library. `prepare.py` uses the Julia version
-when `julia` is installed and the C one otherwise (`--solver c` or `--solver julia` chooses). The model moves water across a grid of
+when `julia` is installed and the C one otherwise (`--solver c` or `--solver julia` chooses). The two agree to float
+rounding: on the full rain scenario (1120 × 1600 cells, 8 hours, 55,025 steps) 99.9% of the maximum depths match within
+0.6 mm, and the flooded area to 0.0001 km². On an Apple M5 (4 performance and 6 efficiency cores), two simulated hours
+of that scenario take 136 s in C, 157 s in Julia on one thread and 77 s in Julia on four threads (`--threads=auto`
+picks the performance cores). Using all ten cores is slower: each step waits for the rows given to the efficiency
+cores. The model moves water across a grid of
 cells: each time step it computes the flow across every cell face from the difference in water surface between the two
 cells, slowed by bed friction (Manning's n), then updates each cell's depth from what flows in and out, plus rain and
 minus drainage. The time step adapts to the deepest water so that the scheme stays stable. Cells marked as open water
