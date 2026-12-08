@@ -5,7 +5,7 @@ import { AutkMap, MapRuntimeEvent, TERRAIN_TILE_SOURCES, TILE_SOURCES, createCog
 import type { CustomTileSource, MapView } from '@urban-toolkit/autk-map';
 import type { FeatureCollection, Geometry } from 'geojson';
 import type { Region, Scenario, Variable } from './catalog';
-import { colorStyle } from './styles';
+import { ALPHA, OVER_ALPHA, colorStyle } from './styles';
 import { frameChunk } from './frames';
 
 export type Mode = '3d' | '2d';
@@ -52,7 +52,9 @@ function fetchGeojson(file: string) {
   return data;
 }
 
-export interface Shown { scenario: Scenario; variable: Variable; frame: number | null }
+export interface Shown { scenario: Scenario; layers: Variable[]; frame: number | null }
+
+const BAND: Record<Variable, number> = { depth: 0, velocity: 1, vulnerability: 2 };
 
 export class Pane {
   readonly map: AutkMap;
@@ -61,9 +63,12 @@ export class Pane {
   private region: Region | null = null;
   private request = 0;
   private protectionShown = false;
-  /** The newest flood layer, and every flood layer still loaded (older ones are removed once a newer one has tiles). */
-  private flood: string | null = null;
-  /** The source of the newest flood layer, and the band of it on screen (the frame within a chunk). */
+  /**
+   * The newest flood layers, bottom first (one per variable shown, all from the same COG), and every flood layer
+   * still loaded: older ones are removed once the newest have their tiles.
+   */
+  private flood: string[] = [];
+  /** The source of the newest flood layers, and the band on screen while animating (the frame within a chunk). */
   private floodSource: string | null = null;
   private band = 0;
   private floods: string[] = [];
@@ -103,38 +108,43 @@ export class Pane {
   }
 
   /**
-   * Show a scenario's variable, or one depth frame of its animation. Resolves once the new tiles are loaded.
-   * Another variable of the same scenario, or another frame of the same chunk, only recolors the layer on screen.
+   * Show a scenario's layers (bottom first), or one depth frame of its animation. Resolves once the new tiles are
+   * loaded. Other layers of the same scenario, as many as before, or another frame of the same chunk, only recolor the
+   * layers on screen; layers above the lowest are drawn partly transparent.
    */
-  async show(scenario: Scenario, variable: Variable, frame: number | null = null) {
+  async show(scenario: Scenario, layers: Variable[], frame: number | null = null) {
     const mine = ++this.request;
     const animating = frame !== null && !!scenario.frames;
     const file = animating ? scenario.frames!.file : scenario.file;
     const chunk = animating ? frameChunk(frame!, scenario.frames!.count) : null;
-    const band = chunk ? chunk.index : ({ depth: 0, velocity: 1, vulnerability: 2 } as const)[variable];
-    const style = colorStyle(animating ? 'depth' : variable, band);
+    const drawn: Variable[] = animating ? ['depth'] : layers;
+    const bands = drawn.map(v => chunk ? chunk.index : BAND[v]);
+    const styles = drawn.map((v, i) => colorStyle(v, bands[i], i === 0 ? ALPHA : OVER_ALPHA));
     const key = sourceKey(file, chunk?.bands);
-    this.shown = { scenario, variable, frame: animating ? frame : null };
+    this.shown = { scenario, layers: drawn, frame: animating ? frame : null };
     void this.showProtection(scenario.escr);
-    let id = this.flood;
-    if (id && key === this.floodSource) {
-      this.map.setRasterColorStyle(id, style);
-      this.band = band;
+    let ids = this.flood;
+    if (ids.length === drawn.length && key === this.floodSource) {
+      ids.forEach((id, i) => this.map.setRasterColorStyle(id, styles[i]));
+      this.band = bands[0];
     } else {
       const source = await cogSource(file, chunk?.bands);
       if (mine !== this.request) return;
-      id = `flood-${++this.floodCount}`;
-      this.map.loadTiles(id, { source, colorStyle: style, maxCachedBytes: 128 * 2 ** 20 });
-      this.flood = id;
+      ids = styles.map(style => {
+        const id = `flood-${++this.floodCount}`;
+        this.map.loadTiles(id, { source, colorStyle: style, maxCachedBytes: 128 * 2 ** 20 });
+        return id;
+      });
+      this.flood = ids;
       this.floodSource = key;
-      this.band = band;
-      this.floods.push(id);
+      this.band = bands[0];
+      this.floods.push(...ids);
     }
-    await this.loaded(id);
-    // Older layers stay on screen until the newest has its tiles, so switching does not flash the bare map.
+    await Promise.all(ids.map(id => this.loaded(id)));
+    // Older layers stay on screen until the newest have their tiles, so switching does not flash the bare map.
     if (mine !== this.request) return;
-    for (const old of this.floods) if (old !== id) this.map.removeLayer(old);
-    this.floods = [id];
+    for (const old of this.floods) if (!ids.includes(old)) this.map.removeLayer(old);
+    this.floods = [...ids];
   }
 
   /** Wait until a tile layer has no pending tiles, or SWAP_WAIT_MS. */
@@ -175,8 +185,8 @@ export class Pane {
    * screen; null where dry or outside the data.
    */
   async identify(x: number, y: number): Promise<(number | null)[] | null> {
-    if (!this.shown || !this.flood) return null;
-    const result = await this.map.identifyRasterTile(this.flood, x, y);
+    if (!this.shown || !this.flood.length) return null;
+    const result = await this.map.identifyRasterTile(this.flood[0], x, y);
     if (!result) return null;
     return this.shown.frame !== null ? [result[this.band] ?? null] : [...result];
   }

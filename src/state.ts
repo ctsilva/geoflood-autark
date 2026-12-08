@@ -1,7 +1,8 @@
 // What the page remembers, and the view as a readable URL hash, so a link reproduces it:
-//   #region=nyc&left=coastal.2080.escr&right=coastal.2080&layer=depth&split=1&mode=3d&frame=12
+//   #region=nyc&left=coastal.2080.escr&right=coastal.2080&layer=depth,vulnerability&split=1&mode=3d&frame=12
 //    &cam=-73.97750,40.71750,16.20,60.0,29.0&point=-73.97679,40.72368
-// cam is longitude, latitude, zoom, pitch and bearing; point is the inspected location.
+// layer lists the layers drawn, bottom first; cam is longitude, latitude, zoom, pitch and bearing; point is the
+// inspected location.
 import type { Catalog, Choice, Driver, Region, Variable } from './catalog';
 import type { Mode } from './pane';
 
@@ -11,7 +12,8 @@ export const S = {
   region: null as Region | null,
   left: { driver: 'coastal', slr: 'current', escr: false } as Choice,
   right: { driver: 'coastal', slr: 'current', escr: true } as Choice,
-  variable: 'depth' as Variable,
+  /** The layers drawn, bottom to top, in the order of VARIABLES; never empty. */
+  layers: ['depth'] as Variable[],
   split: false,
   mode: '3d' as Mode,
   /** The depth frame shown, or null for the scenario's maximum. */
@@ -26,7 +28,17 @@ export const S = {
 
 export interface Camera { lon: number; lat: number; zoom: number; pitch: number; bearing: number }
 
-const VARIABLES: Variable[] = ['depth', 'velocity', 'vulnerability'];
+/** Every layer, in drawing order: depth at the bottom, the vulnerability classes on top. */
+export const VARIABLES: Variable[] = ['depth', 'velocity', 'vulnerability'];
+
+/** Layers in drawing order, without repeats or unknown names. */
+export const orderLayers = (layers: readonly string[]): Variable[] => VARIABLES.filter(v => layers.includes(v));
+
+/** Turn one layer on or off; the last layer stays on. */
+export function toggleLayer(layers: readonly Variable[], v: Variable): Variable[] {
+  if (!layers.includes(v)) return orderLayers([...layers, v]);
+  return layers.length > 1 ? layers.filter(x => x !== v) : [...layers];
+}
 const DRIVERS: Driver[] = ['coastal', 'pluvial', 'compound'];
 
 export const encodeChoice = (c: Choice) => `${c.driver}.${c.slr}${c.escr ? '.escr' : ''}`;
@@ -43,7 +55,7 @@ export function encodeHash(): string {
   if (S.region) p.set('region', S.region.id);
   p.set('left', encodeChoice(S.left));
   if (S.split) p.set('right', encodeChoice(S.right));
-  p.set('layer', S.variable);
+  p.set('layer', S.layers.join(','));
   if (S.split) p.set('split', '1');
   p.set('mode', S.mode);
   if (S.frame !== null) p.set('frame', String(S.frame));
@@ -72,8 +84,8 @@ export function decodeHash(hash: string) {
   S.regionId = p.get('region') ?? '';
   S.left = decodeChoice(p.get('left')) ?? S.left;
   S.right = decodeChoice(p.get('right')) ?? S.right;
-  const layer = p.get('layer') as Variable;
-  if (VARIABLES.includes(layer)) S.variable = layer;
+  const layers = orderLayers(p.get('layer')?.split(',') ?? []);
+  if (layers.length) S.layers = layers;
   S.split = p.get('split') === '1';
   S.mode = p.get('mode') === '2d' ? '2d' : '3d';
   const frame = Number(p.get('frame'));

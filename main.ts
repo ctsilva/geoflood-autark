@@ -17,7 +17,7 @@ import { Pane, cogSource } from './src/pane';
 import type { Mode } from './src/pane';
 import { CLASSES, colorStyle, legendHtml } from './src/styles';
 import { humanDepthSvg } from './src/human';
-import { S, encodeHash, readHash, writeHash } from './src/state';
+import { S, encodeHash, readHash, toggleLayer, writeHash } from './src/state';
 import type { Camera } from './src/state';
 import { deleteView, saveView, savedViews } from './src/views';
 
@@ -59,6 +59,26 @@ function segmented(container: HTMLElement, items: [string, string][], current: (
     return b;
   }));
   const render = () => container.querySelectorAll<HTMLButtonElement>('button').forEach(b => b.classList.toggle('on', b.dataset.id === current()));
+  render();
+  return render;
+}
+
+/** Buttons that each turn one item on or off; `current` lists the items on. */
+function toggles(container: HTMLElement, items: [string, string][], current: () => readonly string[], toggle: (id: string) => void) {
+  container.replaceChildren(...items.map(([id, text]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.dataset.id = id;
+    b.addEventListener('click', () => toggle(id));
+    return b;
+  }));
+  const render = () => container.querySelectorAll<HTMLButtonElement>('button').forEach(b => {
+    const on = current().includes(b.dataset.id!);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on && current().length === 1 ? 'At least one layer stays on' : on ? 'Hide this layer' : 'Draw this layer on top';
+  });
   render();
   return render;
 }
@@ -167,19 +187,20 @@ async function update() {
   renderMode();
 
   const a = scenarioFor('left');
-  const tasks: Promise<unknown>[] = [left.show(a, S.variable, S.frame)];
+  const tasks: Promise<unknown>[] = [left.show(a, S.layers, S.frame)];
   $('#label-left').textContent = S.split ? label(a) : '';
   if (S.split) {
     const pane = await ensureRight();
     const b = scenarioFor('right');
-    tasks.push(pane.show(b, S.variable, S.frame !== null && b.frames ? Math.min(S.frame, b.frames.count - 1) : null));
+    tasks.push(pane.show(b, S.layers, S.frame !== null && b.frames ? Math.min(S.frame, b.frames.count - 1) : null));
     $('#label-right').textContent = label(b);
   } else closeRight();
   $('#animate').toggleAttribute('disabled', !a.frames);
   $('#animate').title = a.frames ? 'Play the depth of this scenario over time' : 'This scenario has no time steps';
   $('#player').hidden = S.frame === null;
   renderFrameLabel();
-  $('#legend').innerHTML = legendHtml(S.frame !== null ? 'depth' : S.variable, S.frame !== null ? 'Flood depth at this time' : undefined);
+  $('#legend').innerHTML = S.frame !== null ? legendHtml('depth', 'Flood depth at this time')
+    : [...S.layers].reverse().map(v => legendHtml(v)).join(''); // top layer first, as stacked on the map
   renderSummary();
   commitHash(started);
   started = true;
@@ -214,9 +235,9 @@ function renderFrameLabel() {
 async function showFrame(frame: number) {
   S.frame = frame;
   renderFrameLabel();
-  const tasks = [left.show(scenarioFor('left'), S.variable, frame)];
+  const tasks = [left.show(scenarioFor('left'), S.layers, frame)];
   const b = right && scenarioFor('right');
-  if (right && b?.frames) tasks.push(right.show(b, S.variable, Math.min(frame, b.frames.count - 1)));
+  if (right && b?.frames) tasks.push(right.show(b, S.layers, Math.min(frame, b.frames.count - 1)));
   await Promise.all(tasks);
   if (S.point) void reinspect();
 }
@@ -315,9 +336,11 @@ async function showOverview() {
     overview.draw();
   }
   const scenario = scenarioFor('left');
+  const top = S.layers[S.layers.length - 1];
   try { overview.removeLayer('flood'); } catch { /* first time */ }
   overview.loadTiles('flood', { source: await cogSource(scenario.file),
-    colorStyle: colorStyle(S.variable, ({ depth: 0, velocity: 1, vulnerability: 2 } as const)[S.variable]) });
+    // The overview shows the top layer only: it is small, and stacked colors would not read at that size.
+    colorStyle: colorStyle(top, ({ depth: 0, velocity: 1, vulnerability: 2 } as const)[top]) });
   if (S.point) overview.setGeometryHighlight(circle(S.point, 120), { sourceCrs: 'EPSG:4326', color: { r: 220, g: 30, b: 30, alpha: 1 } });
 }
 
@@ -449,8 +472,8 @@ async function main() {
   $<HTMLSelectElement>('#location').append(...S.region.locations.map((l, i) => new Option(l.label, String(i))));
   wireScenarioControls('left');
   wireScenarioControls('right');
-  renderVariable = segmented($('#variable'), VARIABLES, () => S.variable, id => {
-    S.variable = id as Variable;
+  renderVariable = toggles($('#variable'), VARIABLES, () => S.layers, id => {
+    S.layers = toggleLayer(S.layers, id as Variable);
     S.frame = null;
     void update();
   });

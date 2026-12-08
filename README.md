@@ -37,7 +37,7 @@ Switch `package.json` to the published version once a release has them.
 | GeoFlood Studio | Here |
 | --- | --- |
 | Scenario viewer: region, flood driver, sea level rise, protective measures | The same choices, from `public/data/scenarios.json` |
-| Depth, velocity and vulnerability layers | One COG per scenario with three bands; switching layers changes the GPU color style, not the data |
+| Depth, velocity and vulnerability layers, which can be stacked | One COG per scenario with three bands. Each layer turned on is drawn from the same COG, depth at the bottom and the classes on top, the upper ones partly transparent. Switching between as many layers changes the GPU color styles, not the data |
 | Cesium terrain, imagery and OSM Buildings | AWS Terrain Tiles, OpenStreetMap tiles, and OSM buildings extruded by `autk-map` |
 | Point and click information | `identifyRasterTile` reads the three bands at full resolution |
 | Information card: 2D map and human depth view | The same two overlays; the 2D map is a third, flat Autark map |
@@ -84,7 +84,7 @@ or frame change without reading the data again (see Running for the branch).
 
 ### Views, links and the paper's figures
 
-The address bar always holds the whole view: scenarios, layer, split, 2D or 3D, animation frame, camera and inspected
+The address bar always holds the whole view: scenarios, layers (bottom first), split, 2D or 3D, animation frame, camera and inspected
 point, for example
 
     #region=nyc&left=coastal.2050&right=coastal.2050.escr&layer=vulnerability&split=1&mode=3d

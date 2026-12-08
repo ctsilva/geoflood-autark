@@ -38,14 +38,14 @@ test('the options follow the driver', () => {
 test('the view round-trips through the URL hash', () => {
   const { S, encodeHash, decodeHash } = state;
   Object.assign(S, { region, left: { driver: 'coastal', slr: '2080', escr: true }, right: { driver: 'pluvial', slr: 'current', escr: false },
-    variable: 'vulnerability', split: true, mode: '2d', frame: 7 });
+    layers: ['depth', 'vulnerability'], split: true, mode: '2d', frame: 7 });
   const hash = encodeHash();
-  assert.equal(hash, 'region=r&left=coastal.2080.escr&right=pluvial.current&layer=vulnerability&split=1&mode=2d&frame=7');
-  Object.assign(S, { left: null, right: null, variable: 'depth', split: false, mode: '3d', frame: null });
+  assert.equal(hash, 'region=r&left=coastal.2080.escr&right=pluvial.current&layer=depth,vulnerability&split=1&mode=2d&frame=7');
+  Object.assign(S, { left: null, right: null, layers: ['velocity'], split: false, mode: '3d', frame: null });
   decodeHash(`#${hash}`);
   assert.deepEqual(S.left, { driver: 'coastal', slr: '2080', escr: true });
   assert.deepEqual(S.right, { driver: 'pluvial', slr: 'current', escr: false });
-  assert.equal(S.variable, 'vulnerability');
+  assert.deepEqual(S.layers, ['depth', 'vulnerability']);
   assert.equal(S.split, true);
   assert.equal(S.mode, '2d');
   assert.equal(S.frame, 7);
@@ -57,6 +57,26 @@ test('a bad hash keeps the defaults', () => {
   decodeHash('#left=tsunami.1&layer=nonsense&frame=-2');
   assert.deepEqual(S.left, { driver: 'coastal', slr: 'current', escr: false });
   assert.equal(S.frame, null);
+});
+
+test('layers are drawn depth first, the last one stays on, and old one-layer links still open', () => {
+  const { S, decodeHash, orderLayers, toggleLayer } = state;
+  assert.deepEqual(orderLayers(['vulnerability', 'depth', 'depth', 'nonsense']), ['depth', 'vulnerability']);
+  assert.deepEqual(toggleLayer(['vulnerability'], 'depth'), ['depth', 'vulnerability']);
+  assert.deepEqual(toggleLayer(['depth', 'vulnerability'], 'depth'), ['vulnerability']);
+  assert.deepEqual(toggleLayer(['velocity'], 'velocity'), ['velocity']);
+  S.layers = ['depth'];
+  decodeHash('#left=coastal.current&layer=velocity');
+  assert.deepEqual(S.layers, ['velocity']);
+  decodeHash('#left=coastal.current&layer=vulnerability,velocity');
+  assert.deepEqual(S.layers, ['velocity', 'vulnerability']);
+  decodeHash('#left=coastal.current&layer=nonsense');
+  assert.deepEqual(S.layers, ['velocity', 'vulnerability'], 'an unknown layer keeps the current ones');
+});
+
+test('layers over the lowest are drawn partly transparent', () => {
+  assert.match(styles.colorStyle('depth', 0).colorMap.stops[0].color, new RegExp(`${styles.ALPHA}$`));
+  assert.match(styles.colorStyle('vulnerability', 2, styles.OVER_ALPHA).colorMap.stops[0].color, new RegExp(`${styles.OVER_ALPHA}$`));
 });
 
 test('each variable reads its own band and the classes step at their boundaries', () => {

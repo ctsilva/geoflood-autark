@@ -28,8 +28,12 @@ export const RAMPS: Record<Exclude<Variable, 'vulnerability'>, { stops: Stop[]; 
   velocity: { stops: VELOCITY, unit: 'm/s', title: 'Maximum flow velocity' },
 };
 
+/** Opacity of the lowest layer, and of layers drawn over another (hex alpha), so the one below still shows. */
+export const ALPHA = 'e6';
+export const OVER_ALPHA = '99';
+
 /** The color style for a variable read from band `band` of a scenario COG. */
-export function colorStyle(variable: Variable, band: number, alpha = 'e6'): RasterColorStyle {
+export function colorStyle(variable: Variable, band: number, alpha = ALPHA): RasterColorStyle {
   const expression = ['band', band] as const;
   if (variable === 'vulnerability') {
     return {
