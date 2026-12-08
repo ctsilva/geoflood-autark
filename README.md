@@ -142,16 +142,28 @@ Scenarios (as in GeoFlood Studio's NYC set; Table 4 of the paper):
 | Pluvial | Ida-like rain on the grid (peak hour 3.15 in, the Central Park record; the other hours approximate the event), minus a 1.75 in/h drainage sink, with a constant harbor level |
 | Compound | Sandy surge with the Ida rain at its peak and no drainage (illustrative, as in the paper), with and without ESCR |
 
-Vulnerability classes combine maximum depth and maximum velocity. GeoFlood Studio uses the stability curves of Milanesi
-et al. (2015) and Pilotti et al. (2019); this preparation approximates them with the ARR (2019) combined hazard
-thresholds:
+Vulnerability classes combine the maximum depth D (m) and the maximum velocity V (m/s). They use the stability curves of
+Milanesi, Pilotti & Ranzi (2015) for people, in the form GeoFlood Studio's site prints them
+([background page](https://geofloodstudio.cusp.nyu.edu/background)); the paper names the curves but does not print
+them:
+
+    h_adults(V)   = min(1.4, 2.809 / (V + 1.102) − 0.416)
+    h_children(V) = min(1.0, 1.565 / (V + 0.884) − 0.275)
 
 | Class | Meaning | Here |
 | --- | --- | --- |
-| V1 | People are safe and cars are stable | D ≤ 0.3 m, V ≤ 2 m/s, D·V ≤ 0.3 m²/s |
-| V2 | Safe for children's lives, not for people in cars | D ≤ 0.5 m, V ≤ 2 m/s, D·V ≤ 0.6 m²/s |
-| V3 | Children's lives are in danger | D ≤ 1.2 m, V ≤ 2 m/s, D·V ≤ 0.6 m²/s |
-| V4 | Adults' lives are in danger | otherwise |
+| V1 | People are safe and cars are stable | D ≤ h_children(V), and cars stable: D ≤ 0.3 m, V ≤ 2 m/s, D·V ≤ 0.3 m²/s |
+| V2 | Safe for children's lives, not for people in cars | D ≤ h_children(V), cars not stable |
+| V3 | Children's lives are in danger | h_children(V) < D ≤ h_adults(V) |
+| V4 | Adults' lives are in danger | D > h_adults(V) |
+
+The limit for cars is not published by the paper or the site, so it is the ARR (2019) limit for small cars. The site
+also prints a velocity limit that depends on street slope; it is not applied, because how it enters the classes is not
+stated. Checked against 63 points read from the site's own rasters, these rules give the site's class at 59. The four
+misses are two points exactly at the 1.0 m child limit and two shallow points that the site counts as V1 (cars stable)
+and ARR does not. `--vulnerability arr` gives the earlier classes, from the ARR (2019) combined hazard thresholds alone
+(V1 as above; V2 D ≤ 0.5 m, V ≤ 2 m/s, D·V ≤ 0.6 m²/s; V3 D ≤ 1.2 m, same V and D·V; V4 otherwise); they match 49 of
+the 63 points.
 
 Generated files are not in git: `data-raw/` (downloads and model runs) and `public/data/*.tif`, `buildings.geojson`.
 `scenarios.json`, `escr.geojson` and `escr-wall.geojson` (the wall and its tie-ins, drawn in red) are.

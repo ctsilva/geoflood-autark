@@ -71,18 +71,54 @@ DRAINAGE_IN_PER_HOUR = 1.75
 PLUVIAL_LEVEL = 0.6      # m NAVD88, a constant harbor level for the rain-only scenario
 FRAME_EVERY = 600        # s
 
-# Vulnerability classes after the ARR (2019) combined hazard thresholds, used here as an approximation of the
-# depth-velocity stability curves of Milanesi et al. (2015) and Pilotti et al. (2019) that GeoFlood Studio uses.
-#   V1 people safe and cars stable:        D <= 0.3, V <= 2.0, DV <= 0.3
-#   V2 safe for children, not for cars:    D <= 0.5, V <= 2.0, DV <= 0.6
-#   V3 children's lives in danger:         D <= 1.2, V <= 2.0, DV <= 0.6
-#   V4 adults' lives in danger:            otherwise
-def vulnerability(d, v):
-    dv = d * v
+# Vulnerability classes (--vulnerability chooses; milanesi is the default).
+#
+# milanesi: the people-stability curves of Milanesi, Pilotti & Ranzi (2015), as GeoFlood Studio's live site prints them
+# (https://geofloodstudio.cusp.nyu.edu/background), with D the maximum depth (m) and V the maximum speed (m/s):
+#   h_adults(V)   = min(1.4, 2.809 / (V + 1.102) - 0.416)
+#   h_children(V) = min(1.0, 1.565 / (V + 0.884) - 0.275)
+#   V4 adults' lives in danger:            D > h_adults(V)
+#   V3 children's lives in danger:         h_children(V) < D <= h_adults(V)
+#   V2 safe for children, not for cars:    D <= h_children(V), cars not stable
+#   V1 people safe and cars stable:        D <= h_children(V), cars stable
+# Neither the paper nor the site gives the vehicle limit between V1 and V2, so it is ARR (2019)'s for small cars
+# (D <= 0.3, V <= 2.0, DV <= 0.3). The site also prints a velocity limit that depends on street slope; how it enters
+# the classes is not stated, so it is not applied. Checked against 63 points read from the site's own rasters: the
+# adult curve separates V3 from V4 at every point and the child curve V2 from V3 at all but two exactly at 1.000 m;
+# the site's V1 reaches deeper than ARR's (V1 at D = 0.44 m, V = 0.08 m/s and at D = 0.27 m, V = 1.76 m/s).
+#
+# arr: the ARR (2019) combined hazard thresholds, used before the curves were found:
+#   V1 D <= 0.3, V <= 2.0, DV <= 0.3;  V2 D <= 0.5, V <= 2.0, DV <= 0.6;  V3 D <= 1.2, V <= 2.0, DV <= 0.6;  V4 otherwise
+VULNERABILITY = 'milanesi'
+
+
+def h_adults(v):
+    return np.minimum(1.4, 2.809 / (v + 1.102) - 0.416)
+
+
+def h_children(v):
+    return np.minimum(1.0, 1.565 / (v + 0.884) - 0.275)
+
+
+def cars_stable(d, v):
+    return (d <= 0.3) & (v <= 2.0) & (d * v <= 0.3)
+
+
+def vulnerability(d, v, method=None):
+    method = method or VULNERABILITY
     cls = np.full(d.shape, 4, np.float32)
-    cls[(d <= 1.2) & (v <= 2.0) & (dv <= 0.6)] = 3
-    cls[(d <= 0.5) & (v <= 2.0) & (dv <= 0.6)] = 2
-    cls[(d <= 0.3) & (v <= 2.0) & (dv <= 0.3)] = 1
+    if method == 'milanesi':
+        cls[d <= h_adults(v)] = 3
+        child_safe = d <= h_children(v)
+        cls[child_safe] = 2
+        cls[child_safe & cars_stable(d, v)] = 1
+    elif method == 'arr':
+        dv = d * v
+        cls[(d <= 1.2) & (v <= 2.0) & (dv <= 0.6)] = 3
+        cls[(d <= 0.5) & (v <= 2.0) & (dv <= 0.6)] = 2
+        cls[cars_stable(d, v)] = 1
+    else:
+        raise ValueError(f'unknown vulnerability method {method!r}')
     return cls
 
 
@@ -516,9 +552,12 @@ def main():
     parser.add_argument('--solver', choices=['julia', 'c'],
                         help='flood model: scripts/flood-sim.jl (default when julia is installed) or scripts/flood-sim.c')
     parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='model runs at once')
+    parser.add_argument('--vulnerability', choices=['milanesi', 'arr'], default='milanesi',
+                        help='vulnerability classes: Milanesi et al. (2015) stability curves (default) or ARR (2019) thresholds')
     args = parser.parse_args()
-    global KEEP_INPUTS
+    global KEEP_INPUTS, VULNERABILITY
     KEEP_INPUTS = args.keep_inputs
+    VULNERABILITY = args.vulnerability
     prepare_inputs(args.force)
     z, z_escr, sea, buildings, z_bare = model_grids()
     ny, nx = z.shape
