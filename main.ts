@@ -1,11 +1,13 @@
 // GeoFlood in Autark. A scenario viewer for flood model outputs: pick a region, a flood driver, a sea level and the
 // protective infrastructure; see maximum depth, velocity or vulnerability over 3D terrain and buildings; click to read
-// the values at a point; compare two scenarios side by side; play a flood's depth over time.
+// the values at a point; compare two scenarios side by side; play a flood's depth over time; route between two points
+// around the flooded streets.
 //
 //   src/catalog.ts  the scenario catalog and how a choice finds its scenario
 //   src/pane.ts     one map: basemap, terrain, buildings and the flood raster (a COG colored on the GPU)
 //   src/styles.ts   colors and legends per variable
 //   src/human.ts    the human-depth figure of the point card
+//   src/routing.ts  flood-aware routing on the street graph
 //   src/state.ts    what the page remembers, and the view as a URL hash
 //   src/views.ts    views the user saved in the browser
 import { AutkMap, MapRuntimeEvent, TILE_SOURCES } from '@urban-toolkit/autk-map';
@@ -20,6 +22,8 @@ import { humanDepthSvg } from './src/human';
 import { S, encodeHash, readHash, toggleLayer, writeHash } from './src/state';
 import type { Camera } from './src/state';
 import { deleteView, saveView, savedViews } from './src/views';
+import { DEFAULT_WEIGHTS, edgeCosts, isolated, nearestNode, parseFlood, parseGraph, routeLine, shortestPath, summarize } from './src/routing';
+import type { RouteSummary, StreetFlood, StreetGraph } from './src/routing';
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const VARIABLES: [Variable, string][] = [['depth', 'Depth'], ['velocity', 'Velocity'], ['vulnerability', 'Vulnerability']];
@@ -163,7 +167,7 @@ async function ensureRight() {
   // Each camera follows the other's user navigation.
   left.onUserView(v => right?.setView(v));
   right.onUserView(v => { left.setView(v); cameraMoved(v); });
-  right.map.events.on(MapRuntimeEvent.POINTER_CLICK, ({ x, y }) => void inspect(right!, x, y));
+  right.map.events.on(MapRuntimeEvent.POINTER_CLICK, ({ x, y }) => void mapClick(right!, x, y));
   return right;
 }
 
@@ -212,6 +216,7 @@ async function update() {
     setStatus(`Could not show the scenario: ${e instanceof Error ? e.message : e}`, true);
   }
   if (S.point) void reinspect();
+  void renderRoute();
 }
 
 // ---------- animation ----------
@@ -263,6 +268,168 @@ function play() {
 function stopAnimation(render = true) {
   timer = null;
   if (render) renderFrameLabel();
+}
+
+// ---------- flood-aware routing ----------
+
+/** Farthest a picked point may be from a street. */
+const SNAP_M = 250;
+const CLASS_NAMES = ['dry', 'V1', 'V2', 'V3', 'V4'];
+/** Which end the next map click sets, if any. */
+let picking: 'from' | 'to' | null = null;
+let graphLoad: Promise<StreetGraph> | null = null;
+const floodLoads = new Map<string, Promise<StreetFlood>>();
+let routeRequest = 0;
+
+function loadGraph(): Promise<StreetGraph> {
+  if (!graphLoad) {
+    graphLoad = fetch(`/data/${S.region!.streets}`).then(r => {
+      if (!r.ok) throw new Error(`Missing street graph /data/${S.region!.streets}: run "npm run prepare-data"`);
+      return r.json();
+    }).then(parseGraph);
+    graphLoad.catch(() => { graphLoad = null; });
+  }
+  return graphLoad;
+}
+
+function loadFlood(file: string, graph: StreetGraph): Promise<StreetFlood> {
+  let load = floodLoads.get(file);
+  if (!load) {
+    load = fetch(`/data/${file}`).then(r => {
+      if (!r.ok) throw new Error(`Missing /data/${file}`);
+      return r.arrayBuffer();
+    }).then(b => parseFlood(b, graph.length.length));
+    load.catch(() => floodLoads.delete(file));
+    floodLoads.set(file, load);
+  }
+  return load;
+}
+
+function setPicking(which: 'from' | 'to' | null) {
+  picking = which;
+  $('#pick-from').classList.toggle('on', which === 'from');
+  $('#pick-to').classList.toggle('on', which === 'to');
+  for (const p of [left, right]) if (p) p.canvas.style.cursor = which ? 'crosshair' : '';
+  $('#route-hint').textContent = which
+    ? `Click the map to set the ${which === 'from' ? 'start' : 'end'} (Esc to cancel). It moves to the nearest street.`
+    : 'Pick a start and an end on the map. The green route avoids the streets this scenario floods; the grey one is ' +
+      'the shortest route in dry weather. In the split view each side gets its own route.';
+}
+
+/** A map click sets a route end while picking, and otherwise reads the values at the point. */
+async function mapClick(pane: Pane, x: number, y: number) {
+  if (!picking) return inspect(pane, x, y);
+  const at = pane.lonLatAt(x, y);
+  if (!at) return;
+  const graph = await loadGraph();
+  const near = nearestNode(graph, at[0], at[1]);
+  if (!near || near.distanceM > SNAP_M) {
+    $('#route-result').innerHTML = `<p class="hint">No street within ${SNAP_M} m of that point; pick another.</p>`;
+    return;
+  }
+  const end: [number, number] = [graph.lon[near.node], graph.lat[near.node]];
+  if (picking === 'from') S.from = end; else S.to = end;
+  setPicking(picking === 'from' && !S.to ? 'to' : null);
+  commitHash(true);
+  await renderRoute();
+}
+
+function renderWeights() {
+  const w = S.weights;
+  for (const key of ['depth', 'velocity', 'vulnerability'] as const) {
+    $<HTMLInputElement>(`#route-${key}`).value = String(w[key]);
+    $(`#route-${key}-value`).textContent = String(w[key]);
+  }
+  $<HTMLSelectElement>('#route-closed').value = String(w.closed);
+}
+
+function wireRoute() {
+  setPicking(null);
+  $('#pick-from').addEventListener('click', () => setPicking(picking === 'from' ? null : 'from'));
+  $('#pick-to').addEventListener('click', () => setPicking(picking === 'to' ? null : 'to'));
+  $('#clear-route').addEventListener('click', () => {
+    S.from = S.to = null;
+    setPicking(null);
+    commitHash(true);
+    void renderRoute();
+  });
+  $('#reset-weights').addEventListener('click', () => {
+    S.weights = { ...DEFAULT_WEIGHTS };
+    commitHash(true);
+    void renderRoute();
+  });
+  for (const key of ['depth', 'velocity', 'vulnerability'] as const) {
+    const input = $<HTMLInputElement>(`#route-${key}`);
+    input.addEventListener('input', () => { $(`#route-${key}-value`).textContent = input.value; });
+    input.addEventListener('change', () => {
+      S.weights = { ...S.weights, [key]: Number(input.value) };
+      commitHash(true);
+      void renderRoute();
+    });
+  }
+  $('#route-closed').addEventListener('change', e => {
+    S.weights = { ...S.weights, closed: Number((e.target as HTMLSelectElement).value) };
+    commitHash(true);
+    void renderRoute();
+  });
+}
+
+/** Compute and draw the route on each pane with that pane's scenario, and list what each route meets. */
+async function renderRoute() {
+  const mine = ++routeRequest;
+  const card = $('#route-card');
+  card.hidden = !S.region?.streets;
+  if (card.hidden) return;
+  renderWeights();
+  const panes: ['left' | 'right', Pane][] = [['left', left]];
+  if (S.split && right) panes.push(['right', right]);
+  $('#clear-route').hidden = !S.from && !S.to;
+  if (!S.from && !S.to) {
+    for (const [, pane] of panes) pane.showRoute();
+    $('#route-result').innerHTML = '';
+    return;
+  }
+  try {
+    const graph = await loadGraph();
+    const node = (p: [number, number] | null) => p ? nearestNode(graph, p[0], p[1])?.node ?? null : null;
+    const from = node(S.from), to = node(S.to);
+    const rows: string[] = [];
+    for (const [side, pane] of panes) {
+      const scenario = scenarioFor(side);
+      if (from === null || to === null) { pane.showRoute(null, null, S.from, S.to); continue; }
+      const flood = scenario.routing ? await loadFlood(scenario.routing, graph) : null;
+      if (mine !== routeRequest) return;
+      const shortest = shortestPath(graph, edgeCosts(graph, null, S.weights), from, to);
+      const costs = flood ? edgeCosts(graph, flood, S.weights) : null;
+      const aware = costs ? shortestPath(graph, costs, from, to) : shortest;
+      const cutOff = costs ? [isolated(graph, costs, from) && 'start', isolated(graph, costs, to) && 'end'].filter(Boolean) as string[] : [];
+      pane.showRoute(aware ? routeLine(graph, aware) : null, shortest ? routeLine(graph, shortest) : null, S.from, S.to);
+      rows.push(routeTable(S.split ? label(scenario) : '', flood !== null,
+        aware && summarize(graph, flood, aware), shortest && summarize(graph, flood, shortest), cutOff));
+    }
+    if (mine !== routeRequest) return;
+    $('#route-result').innerHTML = rows.join('') ||
+      `<p class="hint">Now pick the ${S.from ? 'end' : 'start'}.</p>`;
+  } catch (e) {
+    console.error(e);
+    $('#route-result').innerHTML = `<p class="hint error">Routing failed: ${e instanceof Error ? e.message : e}</p>`;
+  }
+}
+
+function routeTable(title: string, hasFlood: boolean, aware: RouteSummary | null, shortest: RouteSummary | null,
+                    cutOff: string[] = []): string {
+  const km = (m: number) => `${(m / 1000).toFixed(2)} km`;
+  const cell = (s: RouteSummary | null, f: (s: RouteSummary) => string) => `<td>${s ? f(s) : '–'}</td>`;
+  const head = title ? `<h3>${title}</h3>` : '';
+  if (!hasFlood) return `${head}<p class="hint">This scenario has no street data; only the shortest route is drawn.</p>`;
+  const closed = aware ? '' : `<p class="hint">${cutOff.length
+    ? `The ${cutOff.join(' and the ')} ${cutOff.length > 1 ? 'are' : 'is'} on streets the flood closes.`
+    : 'Every way between these points is closed by the flood.'} Open more streets under <i>Closed to traffic</i>, or move an end.</p>`;
+  return `${head}${closed}<table class="values route"><tr><th></th><th class="aware">Avoiding the flood</th><th>Shortest</th></tr>` +
+    `<tr><th>Length</th>${cell(aware, s => km(s.lengthM))}${cell(shortest, s => km(s.lengthM))}</tr>` +
+    `<tr><th>Through water</th>${cell(aware, s => km(s.wetM))}${cell(shortest, s => km(s.wetM))}</tr>` +
+    `<tr><th>Deepest</th>${cell(aware, s => s.wetM ? `${s.maxDepth.toFixed(2)} m` : 'dry')}${cell(shortest, s => s.wetM ? `${s.maxDepth.toFixed(2)} m` : 'dry')}</tr>` +
+    `<tr><th>Worst class</th>${cell(aware, s => CLASS_NAMES[s.worstClass])}${cell(shortest, s => CLASS_NAMES[s.worstClass])}</tr></table>`;
 }
 
 // ---------- point information ----------
@@ -521,7 +688,9 @@ async function main() {
     void showFrame(frame);
   });
   $('#leave-animation').addEventListener('click', () => { S.frame = null; void update(); });
+  wireRoute();
   window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && picking) setPicking(null);
     if (e.key === ' ' && S.frame !== null && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) {
       e.preventDefault();
       if (timer === null) play(); else stopAnimation();
@@ -531,7 +700,7 @@ async function main() {
   left = new Pane($<HTMLCanvasElement>('#pane-left canvas'));
   await left.init(S.region, S.mode, S.camera ? toView(S.camera) : undefined);
   left.onUserView(v => cameraMoved(v));
-  left.map.events.on(MapRuntimeEvent.POINTER_CLICK, ({ x, y }) => void inspect(left, x, y));
+  left.map.events.on(MapRuntimeEvent.POINTER_CLICK, ({ x, y }) => void mapClick(left, x, y));
   left.map.events.on(MapRuntimeEvent.LAYER_ERROR, ({ layerId, message }) => setStatus(`${layerId}: ${message}`, true));
   appliedHash = location.hash;
   wireViews();

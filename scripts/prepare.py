@@ -4,13 +4,14 @@
 Steps (each is skipped when its output exists; --force redoes them):
 
 1. Elevation: the USGS 3DEP 1 m DEM (NY CMPG 2013, NAVD88) over Lower Manhattan, averaged to 5 m in UTM 18N.
-2. Context: OSM building footprints (with heights) and the ESCR waterfront parks, from Overpass.
+2. Context: OSM building footprints (with heights), the ESCR waterfront parks and the street network, from Overpass.
 3. Model grid: open water (the DEM's no-data connected to the edge), buildings burned in as obstacles, and an ESCR
    variant with the East River shore from Montgomery St to E 25th St and the waterfront parks raised to 5.0 m.
 4. Runs: scripts/flood-sim (local-inertial shallow water) for coastal (Sandy-like, four sea levels, with and without
    ESCR), pluvial (Ida-like rain on the grid with the 1.75 in/h drainage sink) and compound scenarios.
 5. Products: one COG per scenario with three bands (maximum depth, maximum velocity, vulnerability class), a COG of
-   depth frames for the animated scenario, and public/data/scenarios.json.
+   depth frames for the animated scenario, the street graph with each scenario's flood along every street segment
+   (for flood-aware routing in the viewer), and public/data/scenarios.json.
 
 The model is illustrative: it is not calibrated, and its results are not the GeoFlood Studio HEC-RAS outputs.
 """
@@ -283,6 +284,122 @@ def prepare_inputs(force):
         osm_to_geojson(RAW / 'buildings.osm.json', OUT / 'buildings.geojson', height=True)
     if force or not (OUT / 'escr.geojson').exists():
         osm_to_geojson(RAW / 'escr_parks.osm.json', OUT / 'escr.geojson')
+    fetch(OVERPASS, RAW / 'streets.osm.json',
+          f'[out:json][timeout:180];way["highway"~"{STREET_TYPES}"]({BBOX});out geom;')
+
+
+# ---------- streets, for flood-aware routing ----------
+#
+# The street graph is OSM's drivable streets (the vehicles of the paper's emergency-routing outlook), split at every
+# OSM node: a node is a graph vertex and each piece of a way between two nodes is an edge, in both directions (one-way
+# restrictions are ignored). Tunnels are left out, because the surface flood says nothing about them, and bridges are
+# kept but count as dry. Only the largest connected part is kept. For each scenario, the flood along an edge is the
+# maximum depth, speed and vulnerability class of the model cells under points every 2.5 m along it.
+#
+# Files, in public/data/routing/:
+#   streets.json   {"nodes": [lon, lat, ...], "edges": [u, v, ...], "length": [m, ...]}
+#   <scenario>.bin three byte arrays of one value per edge, one after the other: depth in 2 cm steps, speed in
+#                  2 cm/s steps (both capped at 255, 5.1 m and 5.1 m/s) and the class (0 dry, 1-4)
+STREET_TYPES = '^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service)(_link)?$'
+STREET_SAMPLE = 2.5      # m between the points sampled along a street segment
+ROUTING = OUT / 'routing'
+
+
+def street_graph():
+    """The street graph: lon/lat and UTM coordinates of the vertices, edges (u, v), their lengths, and bridges."""
+    ways = [e for e in json.loads((RAW / 'streets.osm.json').read_text())['elements']
+            if e['type'] == 'way' and 'geometry' in e and 'nodes' in e]
+    index, lonlat, pairs, bridge = {}, [], {}, set()
+    for w in ways:
+        tags = w.get('tags', {})
+        if tags.get('tunnel') in ('yes', 'culvert') or tags.get('service') in ('parking_aisle', 'drive-through'):
+            continue
+        ids = []
+        for nid, g in zip(w['nodes'], w['geometry']):
+            if g is None:
+                ids.append(None)
+                continue
+            if nid not in index:
+                index[nid] = len(lonlat)
+                lonlat.append((g['lon'], g['lat']))
+            ids.append(index[nid])
+        for a, b in zip(ids, ids[1:]):
+            if a is None or b is None or a == b:
+                continue
+            key = (min(a, b), max(a, b))
+            pairs[key] = True
+            if tags.get('bridge') not in (None, 'no'):
+                bridge.add(key)
+    lonlat = np.array(lonlat)
+    tr = osr.CoordinateTransformation(_srs('EPSG:4326'), _srs(UTM))
+    xy = np.array([p[:2] for p in tr.TransformPoints(lonlat.tolist())])
+    inside = (xy[:, 0] > EXTENT[0]) & (xy[:, 0] < EXTENT[2]) & (xy[:, 1] > EXTENT[1]) & (xy[:, 1] < EXTENT[3])
+    edges = np.array([k for k in pairs if inside[k[0]] and inside[k[1]]])
+    # Largest connected part, by union-find.
+    parent = np.arange(len(lonlat))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a, b in edges:
+        ra, rb = root(a), root(b)
+        if ra != rb:
+            parent[ra] = rb
+    roots = np.array([root(i) for i in range(len(lonlat))])
+    main = np.bincount(roots[edges[:, 0]]).argmax()
+    edges = edges[roots[edges[:, 0]] == main]
+    used = np.unique(edges)
+    renumber = np.full(len(lonlat), -1)
+    renumber[used] = np.arange(len(used))
+    is_bridge = np.array([tuple(e) in bridge for e in edges])
+    edges = renumber[edges]
+    lonlat, xy = lonlat[used], xy[used]
+    length = np.hypot(*(xy[edges[:, 1]] - xy[edges[:, 0]]).T)
+    return lonlat, xy, edges, length, is_bridge
+
+
+def write_street_graph(graph):
+    lonlat, _xy, edges, length, _bridge = graph
+    ROUTING.mkdir(exist_ok=True)
+    data = {'nodes': [round(float(v), 6) for v in lonlat.ravel()], 'edges': edges.ravel().tolist(),
+            'length': [round(float(v), 1) for v in length]}
+    (ROUTING / 'streets.json').write_text(json.dumps(data, separators=(',', ':')))
+    log(f'streets.json: {len(lonlat)} vertices, {len(edges)} edges, {length.sum() / 1000:.0f} km')
+
+
+def street_flood(graph, hmax, vmax, sea):
+    """Per edge: the maximum depth, speed and class of the cells under points every STREET_SAMPLE m along it."""
+    _lonlat, xy, edges, length, is_bridge = graph
+    counts = np.maximum(2, np.ceil(length / STREET_SAMPLE).astype(int) + 1)
+    edge = np.repeat(np.arange(len(edges)), counts)
+    start = np.repeat(np.cumsum(counts) - counts, counts)
+    t = (np.arange(counts.sum()) - start) / (np.repeat(counts, counts) - 1)
+    p = xy[edges[edge, 0]] * (1 - t)[:, None] + xy[edges[edge, 1]] * t[:, None]
+    ny, nx = hmax.shape
+    col = np.clip(((p[:, 0] - EXTENT[0]) / CELL).astype(int), 0, nx - 1)
+    row = np.clip(((EXTENT[3] - p[:, 1]) / CELL).astype(int), 0, ny - 1)
+    h, v, s = hmax[row, col], vmax[row, col], sea[row, col]
+    wet = (h >= FLOOD_MIN) & ~s
+    depth = np.where(wet, h, 0)
+    speed = np.where(wet, np.minimum(v, 10.0), 0)
+    cls = np.where(wet, vulnerability(h, v), 0)
+    offsets = np.cumsum(counts) - counts
+    out = [np.maximum.reduceat(a, offsets) for a in (depth, speed, cls)]
+    for a in out:
+        a[is_bridge] = 0
+    return out
+
+
+def routing_products(name, graph, prefix, ny, nx, sea):
+    hmax = np.fromfile(f'{prefix}.hmax', np.float32).reshape(ny, nx)
+    vmax = np.fromfile(f'{prefix}.vmax', np.float32).reshape(ny, nx)
+    depth, speed, cls = street_flood(graph, hmax, vmax, sea)
+    data = np.concatenate([np.minimum(255, np.round(depth / 0.02)), np.minimum(255, np.round(speed / 0.02)), cls])
+    path = ROUTING / f'{name}.bin'
+    data.astype(np.uint8).tofile(path)
+    return f'routing/{path.name}'
 
 
 def model_grids():
@@ -590,9 +707,12 @@ def main():
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         prefixes = list(pool.map(lambda s: run(s['id'], z_escr if s['escr'] else z, sea, s['level'], s.get('rain'),
                                                s.get('sink', 0.0), s['frames'], buildings), chosen))
+    graph = street_graph()
+    write_street_graph(graph)
     for s, prefix in zip(chosen, prefixes):
         file, stats = products(s['id'], prefix, ny, nx, sea)
-        entry = {'id': s['id'], 'driver': s['driver'], 'slr': s['slr'], 'escr': s['escr'], 'file': file, 'stats': stats}
+        entry = {'id': s['id'], 'driver': s['driver'], 'slr': s['slr'], 'escr': s['escr'], 'file': file, 'stats': stats,
+                 'routing': routing_products(s['id'], graph, prefix, ny, nx, sea)}
         if s['frames']:
             frames, count = frame_products(s['id'], prefix, ny, nx, sea)
             entry['frames'] = {'file': frames, 'count': count, 'every': FRAME_EVERY, 'start': '2012-10-29T21:00Z'
@@ -612,6 +732,7 @@ def main():
             'id': 'nyc', 'label': 'New York City, Lower Manhattan',
             'view': {'center': [-73.993, 40.721], 'zoom': 14.2, 'pitch': 55, 'bearing': -29},
             'dem': 'nyc-dem.tif', 'buildings': 'buildings.geojson', 'protection': 'escr.geojson', 'wall': 'escr-wall.geojson',
+            'streets': 'routing/streets.json',
             'locations': [
                 {'label': 'Battery Park', 'center': [-74.0158, 40.7035], 'zoom': 16.3},
                 {'label': 'Financial District, Water St', 'center': [-74.0075, 40.7055], 'zoom': 16.5},

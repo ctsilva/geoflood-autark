@@ -53,6 +53,30 @@
         </div>
       </div>
 
+      <div class="card" id="route-card" hidden>
+        <h2>Flood-aware route</h2>
+        <p class="hint" id="route-hint"></p>
+        <div class="actions">
+          <button type="button" id="pick-from">Pick start</button>
+          <button type="button" id="pick-to">Pick end</button>
+          <button type="button" class="link" id="clear-route" hidden>Clear</button>
+        </div>
+        <label>Closed to traffic <select id="route-closed">
+          <option value="2">V2 and above: cars no longer stable</option>
+          <option value="3">V3 and above: children's lives in danger</option>
+          <option value="4">V4: adults' lives in danger</option>
+          <option value="5">Never: only weigh the water</option>
+        </select></label>
+        <div class="weights">
+          <span class="label">Extra cost per metre of street</span>
+          <label>per m of depth <input type="range" id="route-depth" min="0" max="10" step="0.5"><output id="route-depth-value"></output></label>
+          <label>per m/s of speed <input type="range" id="route-velocity" min="0" max="10" step="0.5"><output id="route-velocity-value"></output></label>
+          <label>per class <input type="range" id="route-vulnerability" min="0" max="5" step="0.5"><output id="route-vulnerability-value"></output></label>
+          <button type="button" class="link" id="reset-weights">Default weights</button>
+        </div>
+        <div id="route-result"></div>
+      </div>
+
       <div class="card" id="views">
         <h2>Views</h2>
         <label>Go to <select id="view-list"></select></label>

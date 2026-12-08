@@ -7,3 +7,4 @@ public/data/buildings.geojson
 .DS_Store
 __pycache__
 .venv
+public/data/routing/

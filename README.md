@@ -44,6 +44,7 @@ Switch `package.json` to the published version once a release has them.
 | Split view | Two maps whose cameras follow each other, so the comparison also works in 3D (Autark's layer swipe clips only the flat map) |
 | Animated flood evolution | Depth frames as bands of one COG, read six at a time; within those six the player only changes the band the GPU reads |
 | Location drop-down | Fly-to views from the catalog, plus saved views, Back and Forward, and the paper's figures as views |
+| Flood-aware routing (the site's hidden `/routes` page; the paper's outlook for emergency routing) | Routes on OSM's drivable streets around the flood of the scenario on screen, next to the shortest dry-weather route, one per pane in the split view |
 
 ### Flood rasters without a tile server
 
@@ -117,6 +118,24 @@ because their locations cannot be read from the images. The figure views are lis
 map of the whole region with the point circled.
 <br clear="right">
 
+**Flood-aware routing.** Pick a start and an end on the map. The green route avoids the streets the scenario floods;
+the grey one is the shortest route in dry weather, and the table says how much of each runs through water, how deep and
+in which vulnerability class. Streets in V2 and above (cars no longer stable) are closed by default; the menu opens
+them up to V3, V4 or none, and the sliders set how much each metre of depth, each m/s of speed and each class adds to
+the cost of a metre of street. In the split view each side routes on its own scenario, so the same trip can be compared
+with and without ESCR. The ends and the weights are in the URL (`from`, `to`, `rw`).
+
+The streets are OSM's drivable ones (motorway to service roads), split at every OSM node into 28,372 segments (585 km),
+each drivable both ways: one-way rules are ignored, as an emergency vehicle may. Tunnels are left out, since the
+surface flood says nothing about them, and bridges count as dry. `prepare.py` samples each scenario's maximum depth,
+speed and class every 2.5 m along each segment and keeps the maximum; the browser runs Dijkstra on the graph. A
+segment's cost is its length × (1 + w_depth·depth + w_speed·speed + w_class·class), infinite when closed. In Sandy
+with 2050 sea level, the shortest way from Bellevue Hospital to Grand St at the FDR Drive (3.4 km) runs 3.0 km through
+V4 water along the FDR; the flood-aware route takes the avenues inland, 3.9 km with 170 m of V1 water at most 0.24 m
+deep.
+
+![The flood-aware route from Bellevue Hospital to Grand St in Sandy with 2050 sea level: the green route keeps to the avenues inland, the grey shortest route runs along the flooded FDR Drive](docs/images/flood-aware-route.jpg)
+
 ## Data
 
 GeoFlood Studio's HEC-RAS outputs are not public, so `scripts/prepare.py` makes illustrative scenarios from open data
@@ -165,7 +184,7 @@ and ARR does not. `--vulnerability arr` gives the earlier classes, from the ARR 
 (V1 as above; V2 D ≤ 0.5 m, V ≤ 2 m/s, D·V ≤ 0.6 m²/s; V3 D ≤ 1.2 m, same V and D·V; V4 otherwise); they match 49 of
 the 63 points.
 
-Generated files are not in git: `data-raw/` (downloads and model runs) and `public/data/*.tif`, `buildings.geojson`.
+Generated files are not in git: `data-raw/` (downloads and model runs) and `public/data/*.tif`, `buildings.geojson`, `routing/`.
 `scenarios.json`, `escr.geojson` and `escr-wall.geojson` (the wall and its tie-ins, drawn in red) are.
 
 ## The flood simulator
@@ -267,22 +286,25 @@ dry), put it in `public/data` (or any server that allows range requests and CORS
   "frames": { "file": "nyc-coastal-2080-frames.tif", "count": 48, "every": 600, "start": "2012-10-29T21:00Z" } }
 ```
 
-`frames` is optional: a COG whose bands are depth at successive times. A new region is a new entry in `regions`, with
-its view, locations and scenarios.
+`frames` is optional: a COG whose bands are depth at successive times. `routing` is optional too: the flood along the
+region's street graph (`streets` in the region; formats at the top of the routing section of `scripts/prepare.py`).
+Without it a scenario shows only the shortest route. A new region is a new entry in `regions`, with its view,
+locations and scenarios.
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `main.ts` | Startup, controls, the split view, animation, point information and the summary |
+| `main.ts` | Startup, controls, the split view, animation, point information, routing and the summary |
 | `src/catalog.ts` | Catalog types, and how a choice of driver, sea level and protection finds its scenario |
 | `src/pane.ts` | One map: basemap, terrain, buildings, the protection outline, and a scenario's COG with its GPU color style |
 | `src/frames.ts` | Which bands of the frames COG are read together |
 | `src/styles.ts` | Color stops and legends for depth, velocity and the vulnerability classes |
 | `src/human.ts` | The human-depth figure (adult 1.8 m, child 1.1 m) |
+| `src/routing.ts` | Flood-aware routing: the street graph, edge costs, Dijkstra and route summaries |
 | `src/state.ts` | What the page remembers, and the view (camera included) as a URL hash |
 | `src/views.ts` | Views saved in the browser |
-| `scripts/prepare.py` | Downloads, model grid, runs, COGs and `scenarios.json` |
+| `scripts/prepare.py` | Downloads, model grid, runs, COGs, the street graph and its flood per scenario, and `scenarios.json` |
 | `scripts/flood-sim.jl` | The local-inertial flood model, in Julia (multithreaded) |
 | `scripts/flood-sim.c` | The same model in C |
 | `tests/` | Node tests of the modules above |

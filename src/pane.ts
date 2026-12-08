@@ -16,6 +16,10 @@ const PROTECTION = 'protection';
 const WALL = 'protection-wall';
 const BUILDINGS = 'buildings';
 const BASEMAP = 'basemap';
+const ROUTE_SHORTEST = 'route-shortest';
+const ROUTE = 'route';
+const ROUTE_START = 'route-start';
+const ROUTE_END = 'route-end';
 
 /** COG sources are opened once per file (or chunk of frame bands) and shared by the panes. */
 const sources = new Map<string, Promise<CustomTileSource>>();
@@ -194,6 +198,32 @@ export class Pane {
   /** The longitude and latitude under a canvas position, from the map's own picking. */
   lonLatAt(x: number, y: number): [number, number] | null {
     return this.map.screenToLonLat(x, y);
+  }
+
+  /**
+   * Draw a route: the flood-aware one in green over the shortest dry-weather one in grey (either may be missing), the
+   * start as a green point and the end as a red one. Anything drawn before is replaced; call with nothing to clear.
+   */
+  showRoute(route?: FeatureCollection<Geometry> | null, shortest?: FeatureCollection<Geometry> | null,
+            start?: [number, number] | null, end?: [number, number] | null) {
+    for (const id of [ROUTE_SHORTEST, ROUTE, ROUTE_START, ROUTE_END]) {
+      try { this.map.removeLayer(id); } catch { /* not drawn */ }
+    }
+    const line = (id: string, collection: FeatureCollection<Geometry>, color: { r: number; g: number; b: number }, width: number) => {
+      this.map.loadCollection(id, { collection, sourceCrs: 'EPSG:4326', type: 'polylines' });
+      this.map.updateRenderInfo(id, { renderInfo: { color: { ...color, alpha: 1 }, opacity: 0.95, polylinesWidth: width, sizeUnits: 'pixels' } });
+    };
+    const point = (id: string, at: [number, number], color: { r: number; g: number; b: number }) => {
+      const collection: FeatureCollection<Geometry> = { type: 'FeatureCollection',
+        features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: at } }] };
+      this.map.loadCollection(id, { collection, sourceCrs: 'EPSG:4326', type: 'points' });
+      this.map.updateRenderInfo(id, { renderInfo: { color: { ...color, alpha: 1 }, opacity: 1, pointSize: 7, sizeUnits: 'pixels',
+        strokeColor: { r: 255, g: 255, b: 255, alpha: 1 }, pointStrokeWidth: 2 } });
+    };
+    if (shortest) line(ROUTE_SHORTEST, shortest, { r: 70, g: 70, b: 70 }, 3);
+    if (route) line(ROUTE, route, { r: 22, g: 163, b: 74 }, 6);
+    if (start) point(ROUTE_START, start, { r: 22, g: 163, b: 74 });
+    if (end) point(ROUTE_END, end, { r: 210, g: 35, b: 35 });
   }
 
   getView(): MapView | null { return this.map.getView(); }

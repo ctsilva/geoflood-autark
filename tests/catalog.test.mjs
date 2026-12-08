@@ -151,3 +151,68 @@ test('every figure view of the catalog opens an existing scenario with a camera'
     assert.equal(`#${encodeHash()}`, figure.hash, `${figure.label} is written as the viewer writes it`);
   }
 });
+
+const routing = await server.ssrLoadModule('/src/routing.ts');
+
+// A square of four streets, 100 m each, plus a 150 m diagonal: 0-1-2 along the bottom and right, 0-3-2 along the
+// left and top, and 0-2 straight across.
+//   3 --- 2
+//   |   / |
+//   0 --- 1
+const square = routing.parseGraph({
+  nodes: [0, 0, 0.001, 0, 0.001, 0.001, 0, 0.001],
+  edges: [0, 1, 1, 2, 0, 3, 3, 2, 0, 2],
+  length: [100, 100, 100, 100, 150],
+});
+const flood = (depthCm2, cls) => {
+  const n = cls.length, buf = new Uint8Array(3 * n);
+  depthCm2.forEach((d, i) => { buf[i] = d; });
+  cls.forEach((c, i) => { buf[2 * n + i] = c; });
+  return routing.parseFlood(buf.buffer, n);
+};
+
+test('without water the route takes the shortest way', () => {
+  const r = routing.shortestPath(square, routing.edgeCosts(square, null, routing.DEFAULT_WEIGHTS), 0, 2);
+  assert.deepEqual(r.nodes, [0, 2]);
+  assert.equal(r.cost, 150);
+});
+
+test('a closed street is avoided, water makes a street dearer, and a cut-off end has no route', () => {
+  // The diagonal is V3 (closed by default at V2): go around, through the dry bottom and right side.
+  const f = flood([0, 0, 25, 25, 50], [0, 0, 1, 1, 3]);
+  const r = routing.shortestPath(square, routing.edgeCosts(square, f, routing.DEFAULT_WEIGHTS), 0, 2);
+  assert.deepEqual(r.nodes, [0, 1, 2]);
+  assert.deepEqual(routing.summarize(square, f, r), { lengthM: 200, wetM: 0, maxDepth: 0, maxSpeed: 0, worstClass: 0 });
+  // With V3 allowed, the diagonal (1 m deep, class 3) costs 150 * (1 + 2 + 3) = 900 against 200 around it.
+  const open = { ...routing.DEFAULT_WEIGHTS, closed: 5 };
+  assert.deepEqual(routing.shortestPath(square, routing.edgeCosts(square, f, open), 0, 2).nodes, [0, 1, 2]);
+  // With no weight on the water, it takes the diagonal and the summary says what it crosses.
+  const free = { depth: 0, velocity: 0, vulnerability: 0, closed: 5 };
+  const across = routing.shortestPath(square, routing.edgeCosts(square, f, free), 0, 2);
+  assert.deepEqual(across.nodes, [0, 2]);
+  assert.deepEqual(routing.summarize(square, f, across), { lengthM: 150, wetM: 150, maxDepth: 1, maxSpeed: 0, worstClass: 3 });
+  // Every street at vertex 2 closed: no route.
+  const cut = flood([0, 50, 0, 50, 50], [0, 4, 0, 4, 4]);
+  assert.equal(routing.shortestPath(square, routing.edgeCosts(square, cut, routing.DEFAULT_WEIGHTS), 0, 2), null);
+});
+
+test('a picked point snaps to the nearest street vertex', () => {
+  const near = routing.nearestNode(square, 0.00098, 0.00003);
+  assert.equal(near.node, 1);
+  assert.ok(near.distanceM < 5);
+});
+
+test('the route ends and its weights round-trip through the URL hash; default weights are not written', () => {
+  const { S, encodeHash, decodeHash } = state;
+  Object.assign(S, { region, left: { driver: 'coastal', slr: 'current', escr: false }, split: false, frame: null, mode: '3d',
+    camera: null, point: null, layers: ['depth'], from: [-73.98, 40.72], to: [-73.97, 40.73], weights: { ...routing.DEFAULT_WEIGHTS } });
+  assert.match(encodeHash(), /&from=-73\.98000,40\.72000&to=-73\.97000,40\.73000$/);
+  S.weights = { depth: 4, velocity: 0, vulnerability: 1.5, closed: 3 };
+  const hash = encodeHash();
+  assert.match(hash, /&rw=4,0,1\.5,3$/);
+  Object.assign(S, { from: null, to: null, weights: { ...routing.DEFAULT_WEIGHTS } });
+  decodeHash(`#${hash}`);
+  assert.deepEqual([S.from, S.to, S.weights], [[-73.98, 40.72], [-73.97, 40.73], { depth: 4, velocity: 0, vulnerability: 1.5, closed: 3 }]);
+  decodeHash('#left=coastal.current&rw=1,2,3,9');
+  assert.deepEqual([S.from, S.weights], [null, routing.DEFAULT_WEIGHTS]);
+});

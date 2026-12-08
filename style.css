@@ -73,3 +73,14 @@ table.values th { text-align: left; font-size: 11px; color: var(--muted); font-w
 #view-note { margin: 2px 0 6px; }
 
 [hidden] { display: none !important; }
+
+/* Flood-aware route */
+.weights { display: grid; gap: 4px; margin: 8px 0; }
+.weights label { display: grid; grid-template-columns: 8.5em 1fr 2.2em; align-items: center; gap: 6px; font-size: 12px; margin: 0; }
+.weights output { text-align: right; font-variant-numeric: tabular-nums; }
+.weights .link { justify-self: start; }
+#pick-from.on, #pick-to.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+table.route th.aware { color: #15803d; }
+table.route td, table.route th { font-size: 12px; }
+#route-result h3 { font-size: 12px; margin: 10px 0 4px; }
+.hint.error { color: #b42318; }

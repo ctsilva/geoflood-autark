@@ -34,6 +34,8 @@ export interface Scenario {
   stats?: ScenarioStats;
   /** Optional depth frames, one COG band per time step. */
   frames?: Frames;
+  /** Optional flood along each street of the region's street graph, for routing (see src/routing.ts). */
+  routing?: string;
 }
 
 export interface Location { label: string; center: [number, number]; zoom: number }
@@ -51,6 +53,8 @@ export interface Region {
   protection?: string;
   /** The wall of the protective infrastructure, with its tie-ins to high ground, drawn as a red line. */
   wall?: string;
+  /** Optional street graph for flood-aware routing (see src/routing.ts). */
+  streets?: string;
   locations: Location[];
   figures?: FigureView[];
   scenarios: Scenario[];

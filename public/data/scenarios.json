@@ -167,7 +167,8 @@
       "count": 49,
       "every": 600,
       "start": "2012-10-29T21:00Z"
-     }
+     },
+     "routing": "routing/nyc-coastal-current.bin"
     },
     {
      "id": "nyc-coastal-current-escr",
@@ -185,7 +186,8 @@
        0.729,
        0.992
       ]
-     }
+     },
+     "routing": "routing/nyc-coastal-current-escr.bin"
     },
     {
      "id": "nyc-coastal-2050",
@@ -203,7 +205,8 @@
        0.858,
        3.079
       ]
-     }
+     },
+     "routing": "routing/nyc-coastal-2050.bin"
     },
     {
      "id": "nyc-coastal-2050-escr",
@@ -221,7 +224,8 @@
        0.616,
        2.406
       ]
-     }
+     },
+     "routing": "routing/nyc-coastal-2050-escr.bin"
     },
     {
      "id": "nyc-coastal-2080",
@@ -245,7 +249,8 @@
       "count": 49,
       "every": 600,
       "start": "2012-10-29T21:00Z"
-     }
+     },
+     "routing": "routing/nyc-coastal-2080.bin"
     },
     {
      "id": "nyc-coastal-2080-escr",
@@ -263,7 +268,8 @@
        0.399,
        3.4
       ]
-     }
+     },
+     "routing": "routing/nyc-coastal-2080-escr.bin"
     },
     {
      "id": "nyc-coastal-2100",
@@ -281,7 +287,8 @@
        0.484,
        5.078
       ]
-     }
+     },
+     "routing": "routing/nyc-coastal-2100.bin"
     },
     {
      "id": "nyc-coastal-2100-escr",
@@ -299,7 +306,8 @@
        0.489,
        4.878
       ]
-     }
+     },
+     "routing": "routing/nyc-coastal-2100-escr.bin"
     },
     {
      "id": "nyc-pluvial-current",
@@ -323,7 +331,8 @@
       "count": 49,
       "every": 600,
       "start": null
-     }
+     },
+     "routing": "routing/nyc-pluvial-current.bin"
     },
     {
      "id": "nyc-compound-current",
@@ -341,7 +350,8 @@
        1.121,
        1.236
       ]
-     }
+     },
+     "routing": "routing/nyc-compound-current.bin"
     },
     {
      "id": "nyc-compound-current-escr",
@@ -359,9 +369,11 @@
        1.024,
        1.141
       ]
-     }
+     },
+     "routing": "routing/nyc-compound-current-escr.bin"
     }
-   ]
+   ],
+   "streets": "routing/streets.json"
   }
  ]
 }
