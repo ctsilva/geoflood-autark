@@ -6,12 +6,12 @@ import type { Variable } from './catalog';
 
 type Stop = { value: number; color: ColorHEX; label?: string };
 
-/** Physical vulnerability classes (Table 3 of the GeoFlood Studio paper). */
+/** Physical vulnerability classes (Table 3 of the GeoFlood Studio paper), in the live site's colors. */
 export const CLASSES: { id: number; label: string; color: ColorHEX; text: string }[] = [
-  { id: 1, label: 'V1', color: '#f6d32d', text: 'People are safe and cars are stable' },
-  { id: 2, label: 'V2', color: '#f08c00', text: "Safe for children's lives, not for people in cars" },
-  { id: 3, label: 'V3', color: '#d7263d', text: "Children's lives are in danger" },
-  { id: 4, label: 'V4', color: '#6a1b9a', text: "Adults' lives are in danger" },
+  { id: 1, label: 'V1', color: '#ffffbf', text: 'People are safe and cars are stable' },
+  { id: 2, label: 'V2', color: '#ffc990', text: "Safe for children's lives, not for people in cars" },
+  { id: 3, label: 'V3', color: '#fe6666', text: "Children's lives are in danger" },
+  { id: 4, label: 'V4', color: '#c7a0e1', text: "Adults' lives are in danger" },
 ];
 
 const DEPTH: Stop[] = [
