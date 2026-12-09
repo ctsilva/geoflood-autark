@@ -109,10 +109,9 @@ export class RouteCard {
     }
   }
 
-  /** Change the ends or weights (a history entry) and route again. */
+  /** Change the ends or weights, a history entry; main.ts routes again when they change. */
   private changed(values: Partial<View>) {
     settings.update(values, { history: 'push' });
-    void this.refresh();
   }
 
   private setPicking(end: End | null) {

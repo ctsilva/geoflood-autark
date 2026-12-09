@@ -26,7 +26,7 @@ import { PointCard } from './src/point-card';
 import { RiskCard } from './src/risk-card';
 import { RouteCard } from './src/route-card';
 import { isShown, page, settings, viewAvailable, viewHash } from './src/state';
-import type { Side } from './src/state';
+import type { Side, View } from './src/state';
 import { CLASSES, legendHtml } from './src/styles';
 import { deleteView, saveView, savedViews } from './src/views';
 
@@ -47,6 +47,11 @@ let cameraTimer: number | undefined;
 const rightMap = new Opening<Pane>(pane => pane.destroy());
 /** The view on screen: the state model's current value. */
 const view = () => settings.value;
+/**
+ * The source of a change that is already on screen and only needs recording: a frame the animation drew, a camera the
+ * user moved, a choice corrected while redrawing. The view listener (followView) redraws for every other change.
+ */
+const DRAWN = 'drawn';
 
 const app: App = {
   panes: () => right ? [['left', left], ['right', right]] : [['left', left]],
@@ -66,14 +71,14 @@ const toCam = (v: MapView) => [v.center.longitude, v.center.latitude, v.zoom, v.
 function cameraMoved(mapView: MapView | null = left.getView()) {
   window.clearTimeout(cameraTimer);
   if (!mapView) return;
-  cameraTimer = window.setTimeout(() => settings.set('cam', toCam(mapView), { history: 'push' }), CAMERA_SETTLE_MS);
+  cameraTimer = window.setTimeout(() => settings.set('cam', toCam(mapView), { history: 'push', source: DRAWN }), CAMERA_SETTLE_MS);
 }
 
 /** Record the camera now, not once it rests (before saving the view). */
 function cameraNow() {
   window.clearTimeout(cameraTimer);
   const mapView = left.getView();
-  if (mapView) settings.set('cam', toCam(mapView), { history: 'push' });
+  if (mapView) settings.set('cam', toCam(mapView), { history: 'push', source: DRAWN });
 }
 
 /** Fly both panes to the same camera. They start from the same view and take the same path, so they stay together. */
@@ -118,6 +123,13 @@ function closeRight() {
   $('#pane-right').hidden = true; // the left canvas grows, and autk-map redraws it at the new size
 }
 
+let scheduled: Promise<void> | null = null;
+
+/** Run update() once for all the changes made in this turn; resolves when it is done. */
+function scheduleUpdate(): Promise<void> {
+  return scheduled ??= Promise.resolve().then(() => { scheduled = null; return update(); });
+}
+
 /** Bring the maps, legend, summary and cards in line with the view. */
 async function update() {
   stopAnimation();
@@ -131,7 +143,7 @@ async function update() {
 
   const a = app.scenario('left');
   // The animation follows the left scenario: one without frames ends it, and a frame past its end is its last.
-  settings.set('frame', app.display('left').frame);
+  settings.set('frame', app.display('left').frame, { source: DRAWN });
   const tasks: Promise<unknown>[] = [left.show(app.display('left'))];
   $('#label-left').textContent = split ? label(a) : '';
   if (split) {
@@ -166,7 +178,7 @@ function renderScenarioControls(side: Side) {
   const box = $(`#scenario-${side}`);
   // The choice may have had no exact scenario: show the one that is on the map, and make it the choice.
   const scenario = app.scenario(side);
-  settings.set(side, { driver: scenario.driver, slr: scenario.slr, escr: scenario.escr });
+  settings.set(side, { driver: scenario.driver, slr: scenario.slr, escr: scenario.escr }, { source: DRAWN });
   const chosen = view()[side];
   const opts = options(page.region!, chosen.driver);
   const driver = box.querySelector<HTMLSelectElement>('[data-field=driver]')!;
@@ -187,8 +199,6 @@ function wireScenarioControls(side: Side) {
     if (field === 'driver') settings.set(side, { ...chosen, driver: input.value as Driver }, { history: 'push' });
     else if (field === 'slr') settings.set(side, { ...chosen, slr: input.value }, { history: 'push' });
     else if (field === 'escr') settings.set(side, { ...chosen, escr: (input as HTMLInputElement).checked }, { history: 'push' });
-    else return;
-    void update();
   });
 }
 
@@ -237,7 +247,7 @@ function renderLegend() {
 }
 
 async function showFrame(frame: number) {
-  settings.set('frame', frame);
+  settings.set('frame', frame, { source: DRAWN });
   renderFrameLabel();
   // A side without frames keeps its maxima, already on screen.
   await Promise.all(app.panes().map(([side, pane]) => app.display(side).frame !== null ? pane.show(app.display(side)) : undefined));
@@ -247,7 +257,7 @@ async function showFrame(frame: number) {
 /** Show one frame, paused: from the depth chart. Outside the animation view this opens it. */
 async function goToFrame(frame: number) {
   stopAnimation();
-  if (view().frame === null) { settings.set('frame', frame, { history: 'push' }); await update(); } else await showFrame(frame);
+  if (view().frame === null) { settings.set('frame', frame, { history: 'push' }); await scheduleUpdate(); } else await showFrame(frame);
   renderFrameLabel();
 }
 
@@ -255,7 +265,7 @@ async function goToFrame(frame: number) {
 function play() {
   const frames = app.scenario('left').frames;
   if (!frames) return;
-  if (view().frame === null) { settings.set('frame', 0, { history: 'push' }); void update().then(play); return; }
+  if (view().frame === null) { settings.set('frame', 0, { history: 'push' }); void scheduleUpdate().then(play); return; }
   const run = playing = Symbol('play');
   renderFrameLabel();
   void (async () => {
@@ -356,25 +366,30 @@ function wireViews() {
 }
 
 /**
- * React to the view's changes. One restored from the URL (Back, Forward, a figure) is applied whole; the layer and
- * mode buttons change the model directly, and the maps follow here. The other controls redraw where they change it.
+ * Follow the view: every control only changes the model, and the page is redrawn here. A view restored from the URL
+ * (Back, Forward, a figure or saved view) is applied whole; a change already on screen (DRAWN) is only recorded.
  */
 function followView() {
   settings.onChange((next, previous, { source }) => {
-    if (source === 'url') {
-      void applyView().then(() => renderViewList(viewMatching()));
-      return;
-    }
-    if (next.mode !== previous.mode) {
-      for (const [, pane] of app.panes()) pane.setMode(next.mode);
-      cameraMoved();
-    }
-    if (next.layer !== previous.layer) {
-      settings.set('frame', null);   // another layer shows the maxima
-      void update();
-    }
+    if (source === 'url') { void applyView().then(() => renderViewList(viewMatching())); return; }
+    if (source !== DRAWN) redraw(next, previous);
     renderViewList(viewMatching());
   });
+}
+
+/** Redraw what a control changed. Changes made in the same turn are drawn by one update(). */
+function redraw(next: View, previous: View) {
+  const changed = (...keys: (keyof View)[]) => keys.some(key => next[key] !== previous[key]);
+  if (changed('mode')) {
+    for (const [, pane] of app.panes()) pane.setMode(next.mode);
+    cameraMoved();
+  }
+  if (changed('layer') && next.frame !== null) settings.set('frame', null);   // another layer shows the maxima
+  if (changed('region', 'left', 'right', 'layer', 'split', 'frame')) void scheduleUpdate();   // refreshes the cards too
+  else {
+    if (changed('point')) { if (next.point) void points.refresh(); else points.clear(); }
+    if (changed('from', 'to', 'rw')) void routes.refresh();
+  }
 }
 
 // ---------- start ----------
@@ -398,7 +413,6 @@ function wireControls(catalog: Catalog) {
     // A split on the same scenario twice would show nothing new: compare with and without ESCR instead.
     const same = r.driver === l.driver && r.slr === l.slr && r.escr === l.escr;
     settings.update({ split, ...(split && same ? { right: { ...r, escr: !l.escr } } : {}) }, { history: 'push' });
-    void update();
   });
   const locations = $<HTMLSelectElement>('#location');
   locations.append(...page.region!.locations.map((l, i) => new Option(l.label, String(i))));
@@ -413,7 +427,7 @@ function wireControls(catalog: Catalog) {
   $('#reset-view').addEventListener('click', () => {
     window.clearTimeout(cameraTimer);
     void flyCamera(regionView(page.region!, view().mode));
-    settings.set('cam', null, { history: 'push' });
+    settings.set('cam', null, { history: 'push', source: DRAWN });
   });
 
   $('#animate').addEventListener('click', () => { if (!playing) play(); });
@@ -423,7 +437,7 @@ function wireControls(catalog: Catalog) {
     stopAnimation();
     void showFrame(frame);
   });
-  $('#leave-animation').addEventListener('click', () => { settings.set('frame', null, { history: 'push' }); void update(); });
+  $('#leave-animation').addEventListener('click', () => settings.set('frame', null, { history: 'push' }));
   window.addEventListener('keydown', e => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
     if (e.key === ' ' && view().frame !== null && !typing) { e.preventDefault(); togglePlay(); }

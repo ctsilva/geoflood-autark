@@ -17,11 +17,11 @@ Needs a browser with WebGPU (recent Chrome or Edge). Autark is linked from a sib
 what the viewer uses (the COG reader, GPU raster coloring, raster Identify, `setRasterColorStyle`, and `autk-plot`'s
 linked hover) is not all in the published `5.0.0-rc.3`. The view's state, its link, the button groups and the guards
 against late map reads come from `autk-ui`, a prototype of shared Autark UI utilities, also linked from a sibling
-checkout (`../autark-ui`, commit `306021f`; not published yet). Build both first, then the app:
+checkout (`../autark-ui`, commit `011c915`; not published yet). Build both first, then the app:
 
     git clone https://github.com/ctsilva/autark.git ../autark
     (cd ../autark && git checkout 4bfd0b3b && npm install && make build)   # feat/set-raster-color-style
-    (cd ../autark-ui && git checkout 306021f && npm ci && npm run build)
+    (cd ../autark-ui && git checkout 011c915 && npm ci && npm run build)
     npm install
     brew install gdal        # once: the GDAL library that the Python bindings compile against
     npm run prepare-data     # once: elevation, buildings, model runs, COGs and the catalog (about an hour)

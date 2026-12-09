@@ -30,9 +30,8 @@ export class PointCard {
   }
 
   /** Inspect a point: remember it (a history entry, so Back returns to the previous point) and read its values. */
-  async inspect(point: LonLat) {
-    settings.set('point', point, { history: 'push' });
-    await this.refresh();
+  inspect(point: LonLat) {
+    settings.set('point', point, { history: 'push' });   // main.ts redraws the card when the point changes
   }
 
   /** Read and list the values at the inspected point again, after the scenario, layer or frame changed. */
