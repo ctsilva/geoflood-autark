@@ -46,6 +46,7 @@ export interface RouteSummary {
   worstClass: number;
 }
 
+/** Build the graph from its JSON: flat [lon, lat, ...] vertices, [u, v, ...] edges and edge lengths. */
 export function parseGraph(data: { nodes: number[]; edges: number[]; length: number[] }): StreetGraph {
   const n = data.nodes.length / 2, m = data.length.length;
   const lon = new Float64Array(n), lat = new Float64Array(n);
@@ -127,6 +128,7 @@ export function shortestPath(graph: StreetGraph, costs: Float64Array, from: numb
   return { edges: edges.reverse(), nodes: nodes.reverse(), cost: dist[to] };
 }
 
+/** What a route meets in a scenario: its length, how much of it is wet, and the worst water along it. */
 export function summarize(graph: StreetGraph, flood: StreetFlood | null, route: Route): RouteSummary {
   const s: RouteSummary = { lengthM: 0, wetM: 0, maxDepth: 0, maxSpeed: 0, worstClass: 0 };
   for (const e of route.edges) {

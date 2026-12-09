@@ -67,8 +67,9 @@ that in the browser, and the GPU colors the raw values. What follows from it:
 
 ### What Autark does, and what is left to write
 
-The viewer is about 1,100 lines of TypeScript with no framework and no dependency besides `autk-map` and `autk-core`,
-because the hard parts are Autark's:
+The viewer is about 1,700 lines of TypeScript with no framework and no dependency besides `autk-map` and `autk-core`,
+because the hard parts are Autark's. Every Autark call is in one file, `src/pane.ts` (about 300 lines); the rest of
+the app works with scenarios, longitudes and latitudes, never with layers or pixels.
 
 | Autark | Calls here |
 | --- | --- |
@@ -304,9 +305,12 @@ locations and scenarios.
 
 | File | Role |
 | --- | --- |
-| `main.ts` | Startup, controls, the split view, animation, point information, routing and the summary |
-| `src/catalog.ts` | Catalog types, and how a choice of driver, sea level and protection finds its scenario |
-| `src/pane.ts` | One map: basemap, terrain, buildings, the protection outline, and a scenario's COG with its GPU color style |
+| `main.ts` | Startup, the scenario controls, the split view, the animation, the summary, and views in the URL |
+| `src/pane.ts` | One map: imagery, terrain, buildings, the protection outline, a scenario's COGs with their GPU color styles, the route and the inspected point. The only module that calls Autark |
+| `src/catalog.ts` | Catalog types, the variables and their bands, and how a choice of driver, sea level and protection finds its scenario |
+| `src/point-card.ts` | The point information card: values at a clicked point in each pane, the human-depth figure or a flat overview map |
+| `src/route-card.ts` | The routing card: picking the ends, loading the street data, drawing the routes and their tables |
+| `src/page.ts` | DOM helpers, and the `App` interface through which the cards reach the panes and the URL |
 | `src/frames.ts` | Which bands of the frames COG are read together |
 | `src/styles.ts` | Color stops and legends for depth, velocity and the vulnerability classes |
 | `src/human.ts` | The human-depth figure (adult 1.8 m, child 1.1 m) |

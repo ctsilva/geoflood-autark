@@ -5,6 +5,11 @@
 export type Variable = 'depth' | 'velocity' | 'vulnerability';
 export type Driver = 'coastal' | 'pluvial' | 'compound';
 
+/** The variables in drawing order (depth at the bottom, the vulnerability classes on top), and their COG bands. */
+export const VARIABLES: Variable[] = ['depth', 'velocity', 'vulnerability'];
+export const BAND: Record<Variable, number> = { depth: 0, velocity: 1, vulnerability: 2 };
+export const VARIABLE_LABELS: Record<Variable, string> = { depth: 'Depth', velocity: 'Velocity', vulnerability: 'Vulnerability' };
+
 export interface ScenarioStats {
   floodedKm2: number;
   p99Depth: number;
@@ -62,6 +67,7 @@ export interface Region {
 
 export interface Catalog {
   about: string;
+  /** The bands as the catalog describes them, for other readers of the COGs; the app uses BAND above. */
   variables: Record<Variable, { band: number; label: string; unit: string }>;
   regions: Region[];
 }
@@ -80,7 +86,7 @@ export async function loadCatalog(url = '/data/scenarios.json'): Promise<Catalog
   return response.json();
 }
 
-/** A scenario's choice on one side of the view. */
+/** What one side of the view asks for; findScenario turns it into a scenario of the region. */
 export interface Choice { driver: Driver; slr: string; escr: boolean }
 
 /** The scenario for a choice, or the closest one: same driver first, then same sea level, then any. */
@@ -104,5 +110,6 @@ export function options(region: Region, driver: Driver) {
   };
 }
 
+/** A scenario's short name, as in the pane labels: "Coastal, 2050 SLR, with ESCR". */
 export const label = (s: Scenario) =>
   `${DRIVER_LABELS[s.driver].split(':')[0]}, ${s.slr === 'current' ? 'current sea level' : `${s.slr} SLR`}${s.escr ? ', with ESCR' : ''}`;

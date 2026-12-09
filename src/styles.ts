@@ -47,6 +47,7 @@ export function colorStyle(variable: Variable, band: number, alpha = ALPHA): Ras
   };
 }
 
+/** The legend of a variable: the vulnerability classes, or a color ramp with its ticks. */
 export function legendHtml(variable: Variable, title?: string): string {
   if (variable === 'vulnerability') {
     return `<h3>${title ?? 'Physical vulnerability'}</h3>` + CLASSES.map(c =>

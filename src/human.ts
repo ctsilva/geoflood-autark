@@ -19,6 +19,7 @@ function figure(x: number, height: number, ground: number, s: number, color: str
   </g>`;
 }
 
+/** The figure for a depth in metres (null or 0 for dry); the scale grows to fit deep water. */
 export function humanDepthSvg(depth: number | null): string {
   const W = 300, H = 200, ground = H - 32;
   const top = Math.max(2.4, (depth ?? 0) + 0.3);
