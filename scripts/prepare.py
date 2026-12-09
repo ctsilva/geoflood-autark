@@ -222,8 +222,64 @@ def grow(seed, mask):
         seed = grown
 
 
+def join_rings(lines):
+    """Join OSM member ways into closed rings, end to end, reversing ways as needed (a multipolygon's outer or inner
+    boundary may be split over several ways). Lines that do not close are closed where they end."""
+    lines = [list(l) for l in lines if len(l) >= 2]
+    rings = []
+    while lines:
+        ring = lines.pop(0)
+        while ring[0] != ring[-1]:
+            for i, l in enumerate(lines):
+                if l[0] == ring[-1]:
+                    ring += l[1:]
+                elif l[-1] == ring[-1]:
+                    ring += l[-2::-1]
+                elif l[-1] == ring[0]:
+                    ring = l[:-1] + ring
+                elif l[0] == ring[0]:
+                    ring = l[:0:-1] + ring
+                else:
+                    continue
+                lines.pop(i)
+                break
+            else:
+                ring.append(ring[0])   # nothing continues it
+        if len(ring) >= 4:
+            rings.append(ring)
+    return rings
+
+
+def point_in_ring(p, ring):
+    """Even-odd rule: whether point p is inside the closed ring."""
+    x, y = p
+    inside = False
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def multipolygon(members):
+    """The polygons of an OSM multipolygon relation: its outer rings, each with the inner rings (courtyards) inside it."""
+    def coords(m):
+        return [[round(p['lon'], 7), round(p['lat'], 7)] for p in m['geometry']]
+    outers = join_rings(coords(m) for m in members if m.get('role') == 'outer' and m.get('geometry'))
+    inners = join_rings(coords(m) for m in members if m.get('role') == 'inner' and m.get('geometry'))
+    polys = [[o] for o in outers]
+    for inner in inners:
+        # The hole goes in the outer ring that holds the mean of its vertices (any one vertex may lie on that outer ring).
+        cx = sum(p[0] for p in inner[:-1]) / (len(inner) - 1)
+        cy = sum(p[1] for p in inner[:-1]) / (len(inner) - 1)
+        for poly in polys:
+            if point_in_ring((cx, cy), poly[0]):
+                poly.append(inner)
+                break
+    return polys
+
+
 def osm_to_geojson(src, dst, height=False):
-    """Overpass JSON (out geom) to GeoJSON polygons; buildings get a `height` in metres."""
+    """Overpass JSON (out geom) to GeoJSON polygons, courtyards kept as holes; buildings get a `height` in metres."""
     elements = json.loads(src.read_text())['elements']
     features = []
 
@@ -241,8 +297,7 @@ def osm_to_geojson(src, dst, height=False):
             if r:
                 polys.append([r])
         elif e['type'] == 'relation':
-            outers = [ring(m['geometry']) for m in e.get('members', []) if m.get('role') == 'outer' and 'geometry' in m]
-            polys.extend([[r] for r in outers if r])
+            polys = multipolygon(e.get('members', []))
         if not polys:
             continue
         props = {'name': tags.get('name')}
