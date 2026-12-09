@@ -15,7 +15,7 @@
 //   src/frames.ts      how animation frames are read from their COG
 //   src/page.ts        DOM helpers and the App interface the cards use
 import type { MapView } from '@urban-toolkit/autk-map';
-import { DRIVER_LABELS, VARIABLES, VARIABLE_LABELS, findScenario, label, loadCatalog, options, slrLabel } from './src/catalog';
+import { DRIVER_LABELS, VARIABLES, VARIABLE_LABELS, display, findScenario, label, loadCatalog, options, slrLabel } from './src/catalog';
 import type { Catalog, Driver, Variable } from './src/catalog';
 import { $, buttonGroup, errorText, setStatus } from './src/page';
 import type { App } from './src/page';
@@ -44,6 +44,9 @@ let playing: symbol | null = null;
 /** False until the first view is shown: the start replaces the history entry instead of adding one. */
 let started = false;
 let cameraTimer: number | undefined;
+/** The right pane while its map starts, and a count that closeRight() bumps so a pane it no longer wants is dropped. */
+let opening: Promise<Pane | null> | null = null;
+let rightRequest = 0;
 /** The hash of the state on screen: a hash that equals it (because the app wrote it) is not applied again. */
 let shownHash = '';
 let renderLayers = () => {};
@@ -52,6 +55,7 @@ let renderMode = () => {};
 const app: App = {
   panes: () => right ? [['left', left], ['right', right]] : [['left', left]],
   scenario: side => findScenario(S.region!, choice(side)),
+  display: side => display(app.scenario(side), S.layers, S.frame),
   commit: (push = false) => {
     writeHash(push);
     shownHash = location.hash;
@@ -86,24 +90,35 @@ function wirePane(pane: Pane) {
   });
 }
 
-/** Open the right pane of the split view, at the left pane's camera; from then on each camera follows the other. */
-async function openRight(): Promise<Pane> {
-  if (right) return right;
-  $('#pane-right').hidden = false;
-  const pane = new Pane($<HTMLCanvasElement>('#pane-right canvas'));
-  await pane.init(S.region!, S.mode, left.getView() ?? undefined);
-  right = pane;
-  left.onUserView(v => right?.setView(v));
-  pane.onUserView(v => { left.setView(v); cameraMoved(v); });
-  wirePane(pane);
-  return pane;
+/**
+ * Open the right pane of the split view, at the left pane's camera; from then on each camera follows the other.
+ * Resolves to null when the split view was closed while the map was starting: that map is dropped.
+ */
+function openRight(): Promise<Pane | null> {
+  if (right) return Promise.resolve(right);
+  if (!opening) {
+    const request = rightRequest;
+    $('#pane-right').hidden = false;
+    const pane = new Pane($<HTMLCanvasElement>('#pane-right canvas'));
+    opening = pane.init(S.region!, S.mode, left.getView() ?? undefined).then(() => {
+      opening = null;
+      if (request !== rightRequest) { pane.destroy(); return null; }
+      right = pane;
+      pane.onUserView(v => { left.setView(v); cameraMoved(v); });
+      wirePane(pane);
+      return pane;
+    });
+  }
+  return opening;
 }
 
 function closeRight() {
+  rightRequest++;   // a pane still starting is dropped when it is ready
+  opening = null;
+  $('#pane-right').hidden = true; // the left canvas grows, and autk-map redraws it at the new size
   if (!right) return;
   right.destroy();
   right = null;
-  $('#pane-right').hidden = true; // the left canvas grows, and autk-map redraws it at the new size
 }
 
 function setMode(mode: Mode) {
@@ -123,21 +138,22 @@ async function update() {
   renderMode();
 
   const a = app.scenario('left');
-  const tasks: Promise<unknown>[] = [left.show(a, S.layers, S.frame)];
+  // The animation follows the left scenario: one without frames ends it, and a frame past its end is its last.
+  S.frame = app.display('left').frame;
+  const tasks: Promise<unknown>[] = [left.show(app.display('left'))];
   $('#label-left').textContent = S.split ? label(a) : '';
   if (S.split) {
     const pane = await openRight();
-    const b = app.scenario('right');
-    // The right side may have fewer frames (or none); it stops at its last.
-    tasks.push(pane.show(b, S.layers, S.frame !== null && b.frames ? Math.min(S.frame, b.frames.count - 1) : null));
-    $('#label-right').textContent = label(b);
+    if (pane && S.split) {
+      tasks.push(pane.show(app.display('right')));
+      $('#label-right').textContent = label(app.scenario('right'));
+    }
   } else closeRight();
   $('#animate').toggleAttribute('disabled', !a.frames);
   $('#animate').title = a.frames ? 'Play the depth of this scenario over time' : 'This scenario has no time steps';
   $('#player').hidden = S.frame === null;
   renderFrameLabel();
-  $('#legend').innerHTML = S.frame !== null ? legendHtml('depth', 'Flood depth at this time')
-    : [...S.layers].reverse().map(v => legendHtml(v)).join(''); // top layer first, as stacked on the map
+  renderLegend();
   renderSummary();
   app.commit(started);
   started = true;
@@ -220,13 +236,18 @@ function renderFrameLabel() {
   $('#play').innerHTML = playing ? '&#10074;&#10074;' : '&#9654;';
 }
 
+/** One legend per kind of display on screen: a frame's depth, and the layers of the maxima (top layer first). */
+function renderLegend() {
+  const legends = app.panes().map(([side]) => app.display(side).frame !== null ? legendHtml('depth', 'Flood depth at this time')
+    : [...S.layers].reverse().map(v => legendHtml(v)).join(''));
+  $('#legend').innerHTML = [...new Set(legends)].join('');
+}
+
 async function showFrame(frame: number) {
   S.frame = frame;
   renderFrameLabel();
-  await Promise.all(app.panes().map(([side, pane]) => {
-    const scenario = app.scenario(side);
-    return scenario.frames ? pane.show(scenario, S.layers, Math.min(frame, scenario.frames.count - 1)) : undefined;
-  }));
+  // A side without frames keeps its maxima, already on screen.
+  await Promise.all(app.panes().map(([side, pane]) => app.display(side).frame !== null ? pane.show(app.display(side)) : undefined));
   void points.refresh();
 }
 
@@ -247,9 +268,13 @@ function play() {
   })();
 }
 
+/** Stop the player; with `render`, the user paused it, so the frame on screen goes into the URL. */
 function stopAnimation(render = true) {
+  const wasPlaying = playing !== null;
   playing = null;
-  if (render) renderFrameLabel();
+  if (!render) return;
+  renderFrameLabel();
+  if (wasPlaying) app.commit();
 }
 
 const togglePlay = () => { if (playing) stopAnimation(); else play(); };
@@ -387,7 +412,7 @@ function wireControls(catalog: Catalog) {
   $('#frame').addEventListener('input', e => {
     const frame = Number((e.target as HTMLInputElement).value); // read before stopAnimation redraws the slider
     stopAnimation();
-    void showFrame(frame);
+    void showFrame(frame).then(() => app.commit());
   });
   $('#leave-animation').addEventListener('click', () => { S.frame = null; void update(); });
   window.addEventListener('keydown', e => {
@@ -406,7 +431,7 @@ async function main() {
 
   left = new Pane($<HTMLCanvasElement>('#pane-left canvas'));
   await left.init(S.region, S.mode, S.camera ? toView(S.camera) : undefined);
-  left.onUserView(v => cameraMoved(v));
+  left.onUserView(v => { right?.setView(v); cameraMoved(v); });
   left.onError(message => setStatus(message, true));
   points = new PointCard(app);
   routes = new RouteCard(app);

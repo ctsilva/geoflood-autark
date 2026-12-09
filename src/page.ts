@@ -1,6 +1,6 @@
 // Plumbing shared by the page's cards: element lookup, button groups, the status line, and what a card needs to
 // know about the page (the App interface, which main.ts implements).
-import type { Scenario } from './catalog';
+import type { Display, Scenario } from './catalog';
 import type { Pane } from './pane';
 import type { Side } from './state';
 
@@ -10,6 +10,8 @@ export interface App {
   panes(): [Side, Pane][];
   /** The scenario shown on one side. */
   scenario(side: Side): Scenario;
+  /** What the map on one side shows: the scenario's maxima, or a frame of its animation. */
+  display(side: Side): Display;
   /** Write the state to the URL; `push` adds a history entry, so Back returns to the previous state. */
   commit(push?: boolean): void;
 }

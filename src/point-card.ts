@@ -6,6 +6,7 @@ import { Overview } from './pane';
 import { $, buttonGroup } from './page';
 import type { App } from './page';
 import { S } from './state';
+import type { Side } from './state';
 import { CLASSES } from './styles';
 
 type LonLat = [number, number];
@@ -40,10 +41,10 @@ export class PointCard {
     const values = await Promise.all(panes.map(([, pane]) => pane.valuesAt(point).catch(() => null)));
     for (const [, pane] of panes) pane.markPoint(point);
 
-    const animating = S.frame !== null;
-    const rows = (v: (number | null)[] | null) => {
+    // Each side says what its number is: a split view can show a frame on the left and the maxima on the right.
+    const rows = (v: (number | null)[] | null, side: Side) => {
       if (!v) return '<tr><td colspan="2">No flood data here</td></tr>';
-      if (animating) return `<tr><td>Depth at this time</td><td>${fmt(v[0], 'm')}</td></tr>`;
+      if (this.app.display(side).frame !== null) return `<tr><td>Depth at this time</td><td>${fmt(v[0], 'm')}</td></tr>`;
       const cls = v[2] === null ? null : CLASSES[Math.round(v[2]) - 1];
       return `<tr><td>Maximum depth</td><td>${fmt(v[0], 'm')}</td></tr>
         <tr><td>Maximum velocity</td><td>${fmt(v[1], 'm/s')}</td></tr>
@@ -55,7 +56,7 @@ export class PointCard {
       return S.split ? `<tr><th colspan="2">${name === 'left' ? 'Left' : 'Right'}: ${label(this.app.scenario(name))}</th></tr>` : '';
     };
     $('#inspect-values').innerHTML = `<tr><td>Location</td><td>${point[1].toFixed(5)}, ${point[0].toFixed(5)}</td></tr>` +
-      values.map((v, i) => side(i) + rows(v)).join('');
+      values.map((v, i) => side(i) + rows(v, panes[i][0])).join('');
     $('#inspect-hint').hidden = true;
     $('#inspect-body').hidden = false;
 

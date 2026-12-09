@@ -12,6 +12,15 @@ const styles = await server.ssrLoadModule('/src/styles.ts');
 const { humanDepthSvg } = await server.ssrLoadModule('/src/human.ts');
 const views = await server.ssrLoadModule('/src/views.ts');
 
+test('display: a frame only for a scenario with frames, at most its last', () => {
+  const animated = { ...scenario('coastal', 'current', false), frames: { file: 'f.tif', count: 49, every: 600, start: null } };
+  const still = scenario('coastal', 'current', true);
+  assert.equal(catalog.display(animated, ['depth'], 12).frame, 12);
+  assert.equal(catalog.display(animated, ['depth'], 80).frame, 48);
+  assert.equal(catalog.display(animated, ['depth'], null).frame, null);
+  assert.equal(catalog.display(still, ['depth'], 12).frame, null, 'the maxima, not a frame it does not have');
+});
+
 const scenario = (driver, slr, escr) => ({ id: `${driver}-${slr}${escr ? '-escr' : ''}`, driver, slr, escr, file: 'x.tif' });
 const region = {
   id: 'r', label: 'R', view: { center: [0, 0], zoom: 1, pitch: 0, bearing: 0 }, locations: [],

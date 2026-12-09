@@ -115,3 +115,19 @@ export function options(region: Region, driver: Driver) {
 /** A scenario's short name, as in the pane labels: "Coastal, 2050 SLR, with ESCR". */
 export const label = (s: Scenario) =>
   `${DRIVER_LABELS[s.driver].split(':')[0]}, ${s.slr === 'current' ? 'current sea level' : `${s.slr} SLR`}${s.escr ? ', with ESCR' : ''}`;
+
+/**
+ * What one map shows: its scenario's maxima in the chosen layers, or one depth frame of its animation. The frame is
+ * resolved per scenario: a scenario without frames shows its maxima, and one with fewer frames stops at its last.
+ */
+export interface Display {
+  scenario: Scenario;
+  layers: Variable[];
+  /** The frame shown, or null for the maxima. */
+  frame: number | null;
+}
+
+export function display(scenario: Scenario, layers: Variable[], frame: number | null): Display {
+  const frames = scenario.frames;
+  return { scenario, layers, frame: frame !== null && frames ? Math.min(Math.max(frame, 0), frames.count - 1) : null };
+}

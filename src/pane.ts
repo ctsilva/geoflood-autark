@@ -20,7 +20,7 @@ import { AutkMap, MapEvent, MapRuntimeEvent, TERRAIN_TILE_SOURCES, TILE_SOURCES,
 import type { CustomTileSource, MapView } from '@urban-toolkit/autk-map';
 import type { FeatureCollection, Geometry } from 'geojson';
 import { BAND } from './catalog';
-import type { Region, Scenario, Variable } from './catalog';
+import type { Display, Region, Scenario, Variable } from './catalog';
 import { ALPHA, OVER_ALPHA, colorStyle } from './styles';
 import { frameChunk } from './frames';
 
@@ -110,13 +110,14 @@ export class Pane {
   }
 
   /**
-   * Show a scenario's layers (bottom first), or one depth frame of its animation, and resolve once the new tiles are
-   * in. When only the colors change (another variable from the same COG, or another frame of the same chunk), the
-   * layers on screen are recolored on the GPU and nothing is fetched. Layers above the lowest are partly transparent.
+   * Show a scenario's layers (bottom first), or one depth frame of its animation (see display() in catalog.ts), and
+   * resolve once the new tiles are in. When only the colors change (another variable from the same COG, or another
+   * frame of the same chunk), the layers on screen are recolored on the GPU and nothing is fetched. Layers above the
+   * lowest are partly transparent.
    */
-  async show(scenario: Scenario, layers: Variable[], frame: number | null = null) {
+  async show({ scenario, layers, frame }: Display) {
     const mine = ++this.request;
-    this.animating = frame !== null && !!scenario.frames;
+    this.animating = frame !== null;   // display() gives a frame only to a scenario that has frames
     const file = this.animating ? scenario.frames!.file : scenario.file;
     const chunk = this.animating ? frameChunk(frame!, scenario.frames!.count) : null;
     const drawn: Variable[] = this.animating ? ['depth'] : layers;
