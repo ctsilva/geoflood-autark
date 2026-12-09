@@ -682,7 +682,7 @@ class Solver(NamedTuple):
 def run(scenario, grids, solver):
     """Run the model for one scenario, unless a complete run is already in data-raw/runs; returns the output prefix."""
     name, frames = scenario['id'], scenario['frames']
-    level, rain = scenario['level'], scenario.get('rain')
+    level, rain = forcing(scenario)
     z = grids.ground_escr if scenario['escr'] else grids.ground
     work = RAW / 'runs'
     work.mkdir(exist_ok=True)
@@ -820,22 +820,31 @@ FIGURES = [
 
 
 def scenarios():
-    """Every run: id, label, driver, sea level, ESCR, and how to force it."""
+    """Every run, described without reading any input: id, driver, sea level, ESCR, frames, and its forcing, which
+    `forcing` loads once the inputs are downloaded. `tide` is the sea level rise added to the Sandy tide at the Battery,
+    or None for the still harbor of the rain run."""
     out = []
     for slr, offset in SLR.items():
         for escr in (False, True):
-            out.append({'driver': 'coastal', 'slr': slr, 'escr': escr, 'level': battery_series(offset),
+            out.append({'driver': 'coastal', 'slr': slr, 'escr': escr, 'tide': offset, 'rain': False,
                         'frames': not escr and slr in ('current', '2080')})
-    out.append({'driver': 'pluvial', 'slr': 'current', 'escr': False, 'level': constant_level(PLUVIAL_LEVEL), 'rain': rain_series(),
+    out.append({'driver': 'pluvial', 'slr': 'current', 'escr': False, 'tide': None, 'rain': True,
                 'sink': DRAINAGE_IN_PER_HOUR * 25.4, 'frames': True})
     # Compound at every sea level, as on GeoFlood Studio's site (the paper's Table 4 lists only the current one).
     for slr, offset in SLR.items():
         for escr in (False, True):
-            out.append({'driver': 'compound', 'slr': slr, 'escr': escr, 'level': battery_series(offset), 'rain': rain_series(),
+            out.append({'driver': 'compound', 'slr': slr, 'escr': escr, 'tide': offset, 'rain': True,
                         'sink': 0.0, 'frames': False})
     for s in out:
         s['id'] = f"nyc-{s['driver']}-{s['slr']}{'-escr' if s['escr'] else ''}"
     return out
+
+
+def forcing(scenario):
+    """A scenario's water level at the open boundary and its rain (None without), read from the downloaded inputs."""
+    tide = scenario['tide']
+    level = constant_level(PLUVIAL_LEVEL) if tide is None else battery_series(tide)
+    return level, rain_series() if scenario['rain'] else None
 
 
 def prepare_geometry(force):
@@ -892,8 +901,8 @@ def write_products(chosen, prefixes, grids, graph, labels, building_count, metho
     return entries
 
 
-def publish_catalog(new_entries):
-    """Stage 4: merge the new entries into public/data/scenarios.json and write it."""
+def publish_catalog(new_entries, order):
+    """Stage 4: merge the new entries into public/data/scenarios.json, ours in `order` (their ids), and write it."""
     catalog_path = OUT / 'scenarios.json'
     catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else None
     old_regions = catalog['regions'] if catalog else []
@@ -901,7 +910,6 @@ def publish_catalog(new_entries):
     entries = {s['id']: s for s in (old_nyc['scenarios'] if old_nyc else [])}
     entries.update(new_entries)
 
-    order = [s['id'] for s in scenarios()]
     # Ours are listed only when every file they name exists (a run left out by --only may never have been made);
     # entries someone added by hand, pointing at their own model outputs, are kept as they are, after ours.
     ours = [entries[i] for i in order if i in entries and products_exist(entries[i])]
@@ -955,14 +963,15 @@ def main():
                         help='vulnerability classes: Milanesi et al. (2015) stability curves (default) or ARR (2019) thresholds')
     args = parser.parse_args()
 
-    chosen = [s for s in scenarios() if not args.only or args.only in s['id']]
+    every = scenarios()
+    chosen = [s for s in every if not args.only or args.only in s['id']]
     jobs = max(1, min(args.jobs, len(chosen)))
     solver = choose_solver(args.solver or ('julia' if shutil.which('julia') else 'c'), jobs, args.keep_inputs)
 
     grids, graph, labels, building_count = prepare_geometry(args.force)
     prefixes = execute(chosen, grids, solver, jobs, args.force)
     entries = write_products(chosen, prefixes, grids, graph, labels, building_count, args.vulnerability)
-    publish_catalog(entries)
+    publish_catalog(entries, [s['id'] for s in every])
 
 
 if __name__ == '__main__':
