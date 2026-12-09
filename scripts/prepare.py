@@ -787,10 +787,38 @@ def frame_products(name, prefix, sea):
     return path.name, count
 
 
-def products_exist(entry):
-    """Whether every generated file a catalog entry names is in public/data."""
-    files = [entry['file'], entry.get('routing'), entry.get('exposure'), (entry.get('frames') or {}).get('file')]
-    return all((OUT / f).exists() for f in files if f)
+class Sizes(NamedTuple):
+    """What a scenario's products must match: the shape of the published rasters (rows, columns: the model grid warped
+    to Web Mercator, as nyc-dem.tif), and the number of street edges and of buildings."""
+    grid: tuple
+    edges: int
+    buildings: int
+
+
+def products_valid(entry, sizes):
+    """Whether every generated file a catalog entry names is in public/data and whole: rasters that open and read, with
+    their bands at the grid's size, and routing and exposure files with their values for every street edge and building."""
+    def raster(file, bands):
+        try:
+            ds = gdal.Open(str(OUT / file))
+            ds.GetRasterBand(ds.RasterCount).ReadAsArray()   # the last band, written last
+        except RuntimeError:
+            return False
+        return ds.RasterCount == bands and (ds.RasterYSize, ds.RasterXSize) == sizes.grid
+
+    def length(file, size):
+        return (OUT / file).exists() and (OUT / file).stat().st_size == size
+    frames = entry.get('frames')
+    return (raster(entry['file'], 3)
+            and (not frames or raster(frames['file'], frames['count']))
+            and (not entry.get('routing') or length(entry['routing'], 3 * sizes.edges))
+            and (not entry.get('exposure') or length(entry['exposure'], 2 * sizes.buildings)))
+
+
+def figure_scenarios(hash):
+    """The scenario ids a figure's view shows: its left side, and its right side in a split view."""
+    sides = re.findall(r'(?:left|right)=([\w.]+)', hash)
+    return [f"nyc-{side.replace('.escr', '-escr').replace('.', '-')}" for side in sides]
 
 
 def figure_hash(left, layer='depth', cam=(), right=None, point=None):
@@ -940,8 +968,9 @@ def write_products(chosen, prefixes, grids, graph, labels, building_count, metho
     return entries
 
 
-def publish_catalog(new_entries, order):
-    """Stage 4: merge the new entries into public/data/scenarios.json, ours in `order` (their ids), and write it."""
+def publish_catalog(new_entries, order, sizes):
+    """Stage 4: merge the new entries into public/data/scenarios.json, ours in `order` (their ids), and write it. A
+    paper figure is listed only when the catalog has each scenario it shows: the viewer would show another one."""
     catalog_path = OUT / 'scenarios.json'
     catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else None
     old_regions = catalog['regions'] if catalog else []
@@ -949,10 +978,16 @@ def publish_catalog(new_entries, order):
     entries = {s['id']: s for s in (old_nyc['scenarios'] if old_nyc else [])}
     entries.update(new_entries)
 
-    # Ours are listed only when every file they name exists (a run left out by --only may never have been made);
-    # entries someone added by hand, pointing at their own model outputs, are kept as they are, after ours.
-    ours = [entries[i] for i in order if i in entries and products_exist(entries[i])]
+    # Ours are listed only when every file they name is whole (a run left out by --only may never have been made, and
+    # a write may have been cut short); entries someone added by hand, pointing at their own model outputs, are kept
+    # as they are, after ours.
+    ours = [entries[i] for i in order if i in entries and products_valid(entries[i], sizes)]
+    for i in order:
+        if i in entries and entries[i] not in ours:
+            log(i, 'left out of the catalog: its files are missing or incomplete')
     added = [e for i, e in entries.items() if i not in order]
+    listed = {e['id'] for e in ours + added}
+    figures = [f for f in FIGURES if all(i in listed for i in figure_scenarios(f['hash']))]
     nyc = {
         'id': 'nyc', 'label': 'New York City, Lower Manhattan',
         'view': {'center': [-73.993, 40.721], 'zoom': 14.2, 'pitch': 55, 'bearing': -29},
@@ -967,7 +1002,7 @@ def publish_catalog(new_entries, order):
             {'label': 'Stuyvesant Town', 'center': [-73.9775, 40.7317], 'zoom': 16},
             {'label': 'Tribeca, West Side Hwy', 'center': [-74.0125, 40.7190], 'zoom': 16.2},
         ],
-        'figures': FIGURES,
+        'figures': figures,
         'scenarios': ours + added,
     }
     # Other regions in the catalog are someone else's: keep them, and New York in its place.
@@ -1014,7 +1049,9 @@ def main():
     grids, graph, labels, building_count = prepare_geometry(args.force)
     prefixes = execute(chosen, grids, solver, jobs, args.force)
     entries = write_products(chosen, prefixes, grids, graph, labels, building_count, args.vulnerability)
-    publish_catalog(entries, [s['id'] for s in every])
+    dem = gdal.Open(str(OUT / 'nyc-dem.tif'))
+    sizes = Sizes((dem.RasterYSize, dem.RasterXSize), len(graph[2]), building_count)
+    publish_catalog(entries, [s['id'] for s in every], sizes)
 
 
 if __name__ == '__main__':

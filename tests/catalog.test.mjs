@@ -225,3 +225,15 @@ test('the route ends and its weights round-trip through the URL hash; default we
   decodeHash('#left=coastal.current&rw=1,2,3,9');
   assert.deepEqual([S.from, S.weights], [null, routing.DEFAULT_WEIGHTS]);
 });
+
+test('viewAvailable: a figure needs exactly the scenario of each side it shows', () => {
+  const region = { scenarios: [
+    { driver: 'coastal', slr: '2080', escr: false },
+    { driver: 'pluvial', slr: 'current', escr: false },
+  ] };
+  assert.equal(state.viewAvailable(region, '#left=coastal.2080&layer=depth'), true);
+  assert.equal(state.viewAvailable(region, '#left=coastal.2080&right=coastal.2080.escr&split=1'), false);
+  assert.equal(state.viewAvailable(region, 'left=coastal.2080&right=coastal.2080.escr'), true, 'the right side counts only in a split view');
+  assert.equal(state.viewAvailable(region, '#left=coastal.current'), false, 'no stand-in from the same driver');
+  assert.equal(state.viewAvailable(region, '#layer=depth'), false);
+});

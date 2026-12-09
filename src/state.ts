@@ -61,6 +61,18 @@ export function decodeChoice(text: string | null): Choice | null {
   return { driver: driver as Driver, slr, escr: escr === 'escr' };
 }
 
+/**
+ * Whether the region has exactly the scenario of each side a view's hash shows. The scenario controls fall back to
+ * the closest scenario; a paper figure must not, since it would show something else under the figure's name.
+ */
+export function viewAvailable(region: Region, hash: string): boolean {
+  const p = new URLSearchParams(hash.replace(/^#/, ''));
+  return (p.get('split') === '1' ? ['left', 'right'] : ['left']).every(side => {
+    const c = decodeChoice(p.get(side));
+    return !!c && region.scenarios.some(s => s.driver === c.driver && s.slr === c.slr && s.escr === c.escr);
+  });
+}
+
 /** The state as a URL hash (without the #). */
 export function encodeHash(): string {
   const p = new URLSearchParams();

@@ -1,5 +1,6 @@
 """Run by tests/prepare.test.mjs: checks of scripts/prepare.py that need no NYC data and no network (the upgrade check
 compiles the C solver)."""
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -104,6 +105,49 @@ def upgrades():
         prepare.subprocess.run = real_run
 
 
+def partial_catalog():
+    """A catalog with only the rain run keeps another region and lists no paper figure (they all show coastal runs);
+    a run whose raster was cut short is left out."""
+    import numpy as np
+    with tempfile.TemporaryDirectory() as tmp:
+        prepare.OUT = Path(tmp)
+        (prepare.OUT / 'routing').mkdir()
+        (prepare.OUT / 'exposure').mkdir()
+        grid = np.ones((4, 4), np.float32)
+        prepare.to_cog([grid], prepare.OUT / 'nyc-dem.tif', ['ground'])
+        prepare.to_cog([grid] * 3, prepare.OUT / 'rain.tif', ['depth', 'velocity', 'class'])
+        prepare.to_cog([grid] * 2, prepare.OUT / 'rain-frames.tif', ['0', '1'], band_interleave=True)
+        (prepare.OUT / 'routing' / 'rain.bin').write_bytes(bytes(3 * 5))
+        (prepare.OUT / 'exposure' / 'rain.bin').write_bytes(bytes(2 * 7))
+        dem = prepare.gdal.Open(str(prepare.OUT / 'nyc-dem.tif'))
+        sizes = prepare.Sizes((dem.RasterYSize, dem.RasterXSize), 5, 7)
+        (prepare.OUT / 'scenarios.json').write_text(json.dumps({'regions': [{'id': 'elsewhere', 'scenarios': []}]}))
+        entry = {'id': 'nyc-pluvial-current', 'driver': 'pluvial', 'slr': 'current', 'escr': False, 'file': 'rain.tif',
+                 'routing': 'routing/rain.bin', 'exposure': 'exposure/rain.bin',
+                 'frames': {'file': 'rain-frames.tif', 'count': 2}}
+        order = [s['id'] for s in prepare.scenarios()]
+
+        def published():
+            prepare.publish_catalog({entry['id']: entry}, order, sizes)
+            return json.loads((prepare.OUT / 'scenarios.json').read_text())['regions']
+        regions = published()
+        nyc = next(r for r in regions if r['id'] == 'nyc')
+        assert [s['id'] for s in nyc['scenarios']] == ['nyc-pluvial-current']
+        assert nyc['figures'] == [], [f['label'] for f in nyc['figures']]
+        assert [r['id'] for r in regions] == ['nyc', 'elsewhere']
+
+        assert prepare.products_valid(entry, sizes)
+        for bad in ({'frames': {'file': 'rain-frames.tif', 'count': 49}}, {'exposure': 'routing/rain.bin'}):
+            assert not prepare.products_valid({**entry, **bad}, sizes), bad
+        tif = prepare.OUT / 'rain.tif'
+        tif.write_bytes(tif.read_bytes()[:len(tif.read_bytes()) // 2])
+        assert not prepare.products_valid(entry, sizes), 'a truncated raster'
+        tif.write_bytes(b'')
+        nyc = next(r for r in published() if r['id'] == 'nyc')
+        assert nyc['scenarios'] == [], 'an empty raster'
+
+
 fresh_checkout()
 upgrades()
+partial_catalog()
 print('ok')

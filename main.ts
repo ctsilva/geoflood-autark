@@ -26,7 +26,7 @@ import type { Mode } from './src/pane';
 import { PointCard } from './src/point-card';
 import { RiskCard } from './src/risk-card';
 import { RouteCard } from './src/route-card';
-import { S, choice, encodeHash, readHash, toggleLayer, writeHash } from './src/state';
+import { S, choice, encodeHash, readHash, toggleLayer, viewAvailable, writeHash } from './src/state';
 import type { Camera, Side } from './src/state';
 import { CLASSES, legendHtml } from './src/styles';
 import { deleteView, saveView, savedViews } from './src/views';
@@ -322,14 +322,18 @@ function renderViewList(selected = '') {
   const select = $<HTMLSelectElement>('#view-list');
   const figures = S.region!.figures ?? [];
   const saved = savedViews(S.region!.id);
-  const group = (name: string, items: { label: string; value: string }[]) => {
+  const group = (name: string, items: { label: string; value: string; disabled?: boolean }[]) => {
     const g = document.createElement('optgroup');
     g.label = name;
-    g.append(...items.map(i => new Option(i.label, i.value, false, i.value === selected)));
+    g.append(...items.map(i => Object.assign(new Option(i.label, i.value, false, i.value === selected), { disabled: !!i.disabled })));
     return g;
   };
+  // A figure whose scenarios this catalog lacks is listed but disabled: the closest scenario would be a different view.
+  const figureItems = figures.map((f, i) => viewAvailable(S.region!, f.hash)
+    ? { label: f.label, value: `figure:${i}` }
+    : { label: `${f.label} (scenario not prepared)`, value: `figure:${i}`, disabled: true });
   select.replaceChildren(new Option('Choose a view...', ''),
-    ...(figures.length ? [group('Figures of the GeoFlood Studio paper', figures.map((f, i) => ({ label: f.label, value: `figure:${i}` })))] : []),
+    ...(figures.length ? [group('Figures of the GeoFlood Studio paper', figureItems)] : []),
     ...(saved.length ? [group('Saved in this browser', saved.map(v => ({ label: v.name, value: `saved:${v.name}` })))] : []));
   select.value = selected;
   const figure = selected.startsWith('figure:') ? figures[Number(selected.slice(7))] : null;
