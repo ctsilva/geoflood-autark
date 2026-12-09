@@ -250,14 +250,14 @@ def join_rings(lines):
     return rings
 
 
-def point_in_ring(p, ring):
-    """Even-odd rule: whether point p is inside the closed ring."""
-    x, y = p
-    inside = False
-    for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
-        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
-            inside = not inside
-    return inside
+def ring_polygon(ring):
+    """An OGR polygon of one closed ring of [lon, lat] points."""
+    r = ogr.Geometry(ogr.wkbLinearRing)
+    for x, y in ring:
+        r.AddPoint_2D(x, y)
+    poly = ogr.Geometry(ogr.wkbPolygon)
+    poly.AddGeometry(r)
+    return poly
 
 
 def multipolygon(members):
@@ -267,14 +267,16 @@ def multipolygon(members):
     outers = join_rings(coords(m) for m in members if m.get('role') == 'outer' and m.get('geometry'))
     inners = join_rings(coords(m) for m in members if m.get('role') == 'inner' and m.get('geometry'))
     polys = [[o] for o in outers]
+    shells = [ring_polygon(o) for o in outers]
     for inner in inners:
-        # The hole goes in the outer ring that holds the mean of its vertices (any one vertex may lie on that outer ring).
-        cx = sum(p[0] for p in inner[:-1]) / (len(inner) - 1)
-        cy = sum(p[1] for p in inner[:-1]) / (len(inner) - 1)
-        for poly in polys:
-            if point_in_ring((cx, cy), poly[0]):
-                poly.append(inner)
-                break
+        # The hole goes in the outer ring that contains it: a test of the whole ring, since a concave courtyard's
+        # vertices may all lie on that ring and their mean outside it. Failing that (bad data), one it overlaps.
+        hole = ring_polygon(inner)
+        owner = next((i for i, shell in enumerate(shells) if shell.Contains(hole)), None)
+        if owner is None:
+            owner = next((i for i, shell in enumerate(shells) if shell.Intersects(hole)), None)
+        if owner is not None:
+            polys[owner].append(inner)
     return polys
 
 
