@@ -11,7 +11,7 @@ test('OSM conversion keeps courtyards as holes, in the GeoJSON and the model gri
   assert.match(run.stdout, /ok/);
 });
 
-test('data preparation without NYC data: fresh checkout', { skip: !hasUv && 'uv not installed' }, () => {
+test('data preparation without NYC data: fresh checkout, solver and run upgrades', { skip: !hasUv && 'uv not installed' }, () => {
   const run = spawnSync('uv', ['run', '--quiet', 'python', 'tests/prepare_units.py'], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr || run.stdout);
   assert.match(run.stdout, /ok/);

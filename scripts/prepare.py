@@ -17,6 +17,7 @@ Steps (each is skipped when its output exists; --force redoes them):
 The model is illustrative: it is not calibrated, and its results are not the GeoFlood Studio HEC-RAS outputs.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -673,40 +674,67 @@ def run_complete(prefix, cells, frames):
 
 
 class Solver(NamedTuple):
-    """How to run the flood model: the command that takes one config file, and whether to keep each run's input grids
-    (in data-raw/runs, to rerun the solver by hand)."""
+    """How to run the model: the command, to which the run's config is appended; the model's version, a hash of its
+    source, recorded with each run; whether to keep the input grids after a run; and whether to take complete runs
+    as they are, whatever made them (`--accept-runs`)."""
     command: list
+    version: str
     keep_inputs: bool = False
+    accept_runs: bool = False
+
+
+def digest(*parts):
+    """A short hash of some bytes or text."""
+    h = hashlib.sha256()
+    for part in parts:
+        h.update(part if isinstance(part, bytes) else str(part).encode())
+    return h.hexdigest()[:16]
+
+
+def solver_inputs(scenario, grids, prefix):
+    """The files the solver reads for a run, by extension, with its config: grids, boundary level, rain."""
+    level, rain = forcing(scenario)
+    z = grids.ground_escr if scenario['escr'] else grids.ground
+    ny, nx = z.shape
+    files = {'dem': z.astype(np.float32).tobytes(), 'sea': grids.sea.astype(np.uint8).tobytes(),
+             'level': level.text(3).encode(), 'roof': grids.buildings.astype(np.uint8).tobytes(),
+             'init': initial_depth(z, grids.sea, grids.buildings, level).tobytes()}
+    cfg = [f'nx {nx}', f'ny {ny}', f'dx {CELL}', f'dem {prefix}.dem', f'sea {prefix}.sea', f't0 {T0}', f't1 {T1}',
+           f'level {prefix}.level', f'roof {prefix}.roof', f'init {prefix}.init', f'manning {MANNING}',
+           f'frame_every {FRAME_EVERY if scenario["frames"] else 0}', f'out {prefix}']
+    if rain:
+        files['rain'] = rain.text(2).encode()
+        cfg += [f'rain {prefix}.rain', f'sink {scenario.get("sink", 0.0)}']
+    files['cfg'] = ('\n'.join(cfg) + '\n').encode()
+    return files
 
 
 def run(scenario, grids, solver):
-    """Run the model for one scenario, unless a complete run is already in data-raw/runs; returns the output prefix."""
+    """Run the model for one scenario, unless data-raw/runs has a complete run of this model version on these inputs;
+    returns the output prefix. The version and inputs of a finished run are in its .stamp file."""
     name, frames = scenario['id'], scenario['frames']
-    level, rain = forcing(scenario)
-    z = grids.ground_escr if scenario['escr'] else grids.ground
     work = RAW / 'runs'
     work.mkdir(exist_ok=True)
     prefix = work / name
-    done = run_complete(prefix, z.size, frames)
+    stamp_path = work / f'{name}.stamp'
+    files = solver_inputs(scenario, grids, prefix)
+    stamp = json.dumps({'model': solver.version, 'inputs': digest(*(k.encode() + v for k, v in sorted(files.items())))})
+    complete = run_complete(prefix, grids.ground.size, frames)
+    if complete and solver.accept_runs:
+        stamp_path.write_text(stamp)
+    done = complete and stamp_path.exists() and stamp_path.read_text() == stamp
+    if complete and not done:
+        log(name, 'is not recorded as made by this model version from these inputs: running it again')
     if done and not solver.keep_inputs:
         return prefix
-    ny, nx = z.shape
-    z.astype(np.float32).tofile(work / f'{name}.dem')
-    grids.sea.astype(np.uint8).tofile(work / f'{name}.sea')
-    (work / f'{name}.level').write_text(level.text(3))
-    grids.buildings.astype(np.uint8).tofile(work / f'{name}.roof')
-    initial_depth(z, grids.sea, grids.buildings, level).tofile(work / f'{name}.init')
-    cfg = [f'nx {nx}', f'ny {ny}', f'dx {CELL}', f'dem {prefix}.dem', f'sea {prefix}.sea', f't0 {T0}', f't1 {T1}',
-           f'level {prefix}.level', f'roof {prefix}.roof', f'init {prefix}.init', f'manning {MANNING}',
-           f'frame_every {FRAME_EVERY if frames else 0}', f'out {prefix}']
-    if rain:
-        (work / f'{name}.rain').write_text(rain.text(2))
-        cfg += [f'rain {prefix}.rain', f'sink {scenario.get("sink", 0.0)}']
-    (work / f'{name}.cfg').write_text('\n'.join(cfg) + '\n')
+    for ext, data in files.items():
+        (work / f'{name}.{ext}').write_bytes(data)
     if done:
         return prefix   # only the inputs were asked for
+    stamp_path.unlink(missing_ok=True)   # an interrupted run must not keep an earlier stamp
     log('running', name)
     subprocess.run([*solver.command, str(work / f'{name}.cfg')], check=True)
+    stamp_path.write_text(stamp)
     if not solver.keep_inputs:
         for ext in ('dem', 'sea', 'roof', 'init'):
             (work / f'{name}.{ext}').unlink()
@@ -861,16 +889,25 @@ def prepare_geometry(force):
     return grids, graph, labels, building_count
 
 
-def choose_solver(name, jobs, keep_inputs):
-    """The solver command: Julia or the C build of the same model, with threads shared between parallel runs."""
+def choose_solver(name, jobs, keep_inputs=False, accept_runs=False):
+    """The solver command: Julia or the C build of the same model, with threads shared between parallel runs. The C
+    executable is compiled again when its source or the compile command changed since it was built."""
     if name == 'julia':
         # One run takes Julia's own choice, the performance cores: on CPUs with efficiency cores, using those too makes
         # each step wait for them. Several runs at once share the cores as threads.
         threads = 'auto' if jobs == 1 else max(1, (os.cpu_count() or 2) // jobs)
-        return Solver(['julia', f'--threads={threads}', str(SIM_JL)], keep_inputs)
-    if not SIM.exists():
-        subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
-    return Solver([str(SIM)], keep_inputs)
+        return Solver(['julia', f'--threads={threads}', str(SIM_JL)], digest(SIM_JL.read_bytes()), keep_inputs,
+                      accept_runs)
+    source = Path(str(SIM) + '.c')
+    options = ['-O3', '-march=native', '-lm']
+    version = digest(source.read_bytes(), ' '.join(options))
+    built = Path(str(SIM) + '.version')
+    if not SIM.exists() or not built.exists() or built.read_text() != version:
+        log('compiling', SIM.name)
+        built.unlink(missing_ok=True)
+        subprocess.run(['cc', '-o', str(SIM), str(source), *options], check=True)
+        built.write_text(version)
+    return Solver([str(SIM)], digest(source.read_bytes()), keep_inputs, accept_runs)
 
 
 def execute(chosen, grids, solver, jobs, force):
@@ -956,6 +993,9 @@ def main():
     parser.add_argument('--only', help='run only scenarios whose id contains this text')
     parser.add_argument('--keep-inputs', action='store_true',
                         help='keep each run\'s input grids in data-raw/runs, to rerun scripts/flood-sim by hand')
+    parser.add_argument('--accept-runs', action='store_true',
+                        help='take complete runs in data-raw/runs as they are, such as runs edited or made by hand, and '
+                             'record them as current (otherwise a run of another model version or inputs is redone)')
     parser.add_argument('--solver', choices=['julia', 'c'],
                         help='flood model: scripts/flood-sim.jl (default when julia is installed) or scripts/flood-sim.c')
     parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='model runs at once')
@@ -966,7 +1006,8 @@ def main():
     every = scenarios()
     chosen = [s for s in every if not args.only or args.only in s['id']]
     jobs = max(1, min(args.jobs, len(chosen)))
-    solver = choose_solver(args.solver or ('julia' if shutil.which('julia') else 'c'), jobs, args.keep_inputs)
+    solver = choose_solver(args.solver or ('julia' if shutil.which('julia') else 'c'), jobs, args.keep_inputs,
+                           args.accept_runs)
 
     grids, graph, labels, building_count = prepare_geometry(args.force)
     prefixes = execute(chosen, grids, solver, jobs, args.force)

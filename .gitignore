@@ -2,6 +2,7 @@ node_modules
 dist
 data-raw
 scripts/flood-sim
+scripts/flood-sim.version
 public/data/*.tif
 public/data/buildings.geojson
 .DS_Store

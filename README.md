@@ -286,14 +286,16 @@ its output exists. Runs go in parallel; with Julia each run also uses its share 
     uv run scripts/prepare.py --only=pluvial --force # run again, ignoring earlier results
     uv run scripts/prepare.py --keep-inputs          # also keep each run's grids, to run the simulator by hand
 
-To change one scenario, keep its inputs, edit its config, run the simulator, and rebuild the COGs (the run's results
-exist, so `prepare.py` reuses them):
+Each finished run records, in `data-raw/runs/<id>.stamp`, a hash of the model's source and of its inputs. A run made
+by another version of the model or from other inputs is made again, and the C executable is compiled again when
+`flood-sim.c` changes. To change one scenario by hand, keep its inputs, edit its config, run the simulator, and rebuild
+the COGs from that run with `--accept-runs`, which takes complete runs as they are:
 
     uv run scripts/prepare.py --keep-inputs --only=nyc-pluvial-current
     $EDITOR data-raw/runs/nyc-pluvial-current.cfg     # for example: manning 0.02, or another rain file
     julia --threads=auto scripts/flood-sim.jl data-raw/runs/nyc-pluvial-current.cfg
     # or: cc -O3 -o scripts/flood-sim scripts/flood-sim.c -lm && scripts/flood-sim data-raw/runs/nyc-pluvial-current.cfg
-    uv run scripts/prepare.py --only=nyc-pluvial-current
+    uv run scripts/prepare.py --only=nyc-pluvial-current --accept-runs
 
 The simulator also runs on its own. This makes a 1 km × 500 m beach that rises 1 m every 100 m, with a building on it,
 and raises the sea to 2 m over an hour; it runs in about a second:
