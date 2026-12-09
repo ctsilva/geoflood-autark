@@ -39,7 +39,7 @@ SIM = ROOT / 'scripts' / 'flood-sim'          # the C solver, compiled from floo
 SIM_JL = ROOT / 'scripts' / 'flood-sim.jl'    # the same model in Julia, multithreaded
 
 UTM = 'EPSG:32618'
-EXTENT = (582000, 4505200, 587600, 4513200)   # xmin, ymin, xmax, ymax in UTM 18N: Lower Manhattan to 34th St
+EXTENT = (582000, 4505200, 587600, 4513200)   # xmin, ymin, xmax, ymax in UTM 18N: the Battery to about 58th St
 CELL = 5.0
 DEM_TILES = [
     'https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/NY_CMPG_2013/TIFF/USGS_one_meter_x58y451_NY_CMPG_2013.tif',
@@ -652,9 +652,11 @@ def scenarios():
                         'frames': not escr and slr in ('current', '2080')})
     out.append({'driver': 'pluvial', 'slr': 'current', 'escr': False, 'level': f'0 {PLUVIAL_LEVEL}\n', 'rain': rain_series(),
                 'sink': DRAINAGE_IN_PER_HOUR * 25.4, 'frames': True})
-    for escr in (False, True):
-        out.append({'driver': 'compound', 'slr': 'current', 'escr': escr, 'level': battery_series(0.0), 'rain': rain_series(),
-                    'sink': 0.0, 'frames': False})
+    # Compound at every sea level, as on GeoFlood Studio's site (the paper's Table 4 lists only the current one).
+    for slr, offset in SLR.items():
+        for escr in (False, True):
+            out.append({'driver': 'compound', 'slr': slr, 'escr': escr, 'level': battery_series(offset), 'rain': rain_series(),
+                        'sink': 0.0, 'frames': False})
     for s in out:
         s['id'] = f"nyc-{s['driver']}-{s['slr']}{'-escr' if s['escr'] else ''}"
     return out

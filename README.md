@@ -159,7 +159,7 @@ Scenarios (as in GeoFlood Studio's NYC set; Table 4 of the paper):
 | --- | --- |
 | Coastal | The Sandy water levels at the Battery, plus NPCC4 90th percentile sea level rise for 2050 (0.76 m), 2080 (1.47 m) and 2100 (1.91 m), each with and without ESCR |
 | Pluvial | Ida-like rain on the grid (peak hour 3.15 in, the Central Park record; the other hours approximate the event), minus a 1.75 in/h drainage sink, with a constant harbor level |
-| Compound | Sandy surge with the Ida rain at its peak and no drainage (illustrative, as in the paper), with and without ESCR |
+| Compound | Sandy surge with the Ida rain at its peak and no drainage (illustrative, as in the paper), at current sea level and with the 2050, 2080 and 2100 rises (as on GeoFlood Studio's site; the paper's Table 4 lists only current), each with and without ESCR |
 
 Vulnerability classes combine the maximum depth D (m) and the maximum velocity V (m/s). They use the stability curves of
 Milanesi, Pilotti & Ranzi (2015) for people, in the form GeoFlood Studio's site prints them
@@ -209,7 +209,7 @@ the north, no header) and the time series are text files.
 
 | Key | Contents | Here, from `prepare.py` |
 | --- | --- | --- |
-| `nx`, `ny`, `dx` | Grid columns, rows and cell size (m) | 1120 × 1600 cells of 5 m: x 582000–587600, y 4505200–4513200 in UTM 18N, the Battery to 34th Street |
+| `nx`, `ny`, `dx` | Grid columns, rows and cell size (m) | 1120 × 1600 cells of 5 m: x 582000–587600, y 4505200–4513200 in UTM 18N, the Battery to about 58th Street |
 | `dem` | float32 ground elevation (m) | The USGS 3DEP 1 m DEM averaged to 5 m, NAVD88. Buildings are raised by 30 m so water flows around them; with ESCR, the parks, a two-cell shoreline wall and its tie-ins are raised to 5.0 m. Land pits are filled to −1 m |
 | `sea` | uint8, 1 = open water | Cells below −0.5 m (the DEM's flattened rivers) or without data, connected to the grid edge; their bed is set to −3 m |
 | `t0`, `t1` | Simulated span (s) | 21:00 to 05:00 UTC, 29–30 October 2012, as seconds from 29 October 00:00 UTC |

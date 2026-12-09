@@ -371,6 +371,120 @@
       ]
      },
      "routing": "routing/nyc-compound-current-escr.bin"
+    },
+    {
+     "id": "nyc-compound-2050",
+     "driver": "compound",
+     "slr": "2050",
+     "escr": false,
+     "file": "nyc-compound-2050.tif",
+     "stats": {
+      "floodedKm2": 8.519,
+      "p99Depth": 4.05,
+      "p95Velocity": 0.45,
+      "classKm2": [
+       2.606,
+       1.775,
+       0.968,
+       3.171
+      ]
+     },
+     "routing": "routing/nyc-compound-2050.bin"
+    },
+    {
+     "id": "nyc-compound-2050-escr",
+     "driver": "compound",
+     "slr": "2050",
+     "escr": true,
+     "file": "nyc-compound-2050-escr.tif",
+     "stats": {
+      "floodedKm2": 8.077,
+      "p99Depth": 4.05,
+      "p95Velocity": 0.47,
+      "classKm2": [
+       2.754,
+       1.897,
+       0.896,
+       2.531
+      ]
+     },
+     "routing": "routing/nyc-compound-2050-escr.bin"
+    },
+    {
+     "id": "nyc-compound-2080",
+     "driver": "compound",
+     "slr": "2080",
+     "escr": false,
+     "file": "nyc-compound-2080.tif",
+     "stats": {
+      "floodedKm2": 9.078,
+      "p99Depth": 4.76,
+      "p95Velocity": 0.35,
+      "classKm2": [
+       2.39,
+       1.48,
+       0.655,
+       4.553
+      ]
+     },
+     "routing": "routing/nyc-compound-2080.bin"
+    },
+    {
+     "id": "nyc-compound-2080-escr",
+     "driver": "compound",
+     "slr": "2080",
+     "escr": true,
+     "file": "nyc-compound-2080-escr.tif",
+     "stats": {
+      "floodedKm2": 8.497,
+      "p99Depth": 4.78,
+      "p95Velocity": 0.39,
+      "classKm2": [
+       2.612,
+       1.687,
+       0.679,
+       3.519
+      ]
+     },
+     "routing": "routing/nyc-compound-2080-escr.bin"
+    },
+    {
+     "id": "nyc-compound-2100",
+     "driver": "compound",
+     "slr": "2100",
+     "escr": false,
+     "file": "nyc-compound-2100.tif",
+     "stats": {
+      "floodedKm2": 9.39,
+      "p99Depth": 5.17,
+      "p95Velocity": 0.31,
+      "classKm2": [
+       2.27,
+       1.373,
+       0.585,
+       5.161
+      ]
+     },
+     "routing": "routing/nyc-compound-2100.bin"
+    },
+    {
+     "id": "nyc-compound-2100-escr",
+     "driver": "compound",
+     "slr": "2100",
+     "escr": true,
+     "file": "nyc-compound-2100-escr.tif",
+     "stats": {
+      "floodedKm2": 9.391,
+      "p99Depth": 5.13,
+      "p95Velocity": 0.55,
+      "classKm2": [
+       2.27,
+       1.573,
+       0.589,
+       4.959
+      ]
+     },
+     "routing": "routing/nyc-compound-2100-escr.bin"
     }
    ],
    "streets": "routing/streets.json"
