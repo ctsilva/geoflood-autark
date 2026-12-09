@@ -49,7 +49,8 @@ aside { width: 340px; overflow-y: auto; padding: 10px; border-left: 1px solid va
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { border: 0; background: #fff; padding: 4px 9px; font-size: 12px; cursor: pointer; border-right: 1px solid var(--line); }
 .seg button:last-child { border-right: 0; }
-.seg button.on { background: var(--accent); color: #fff; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.seg button:disabled { cursor: default; }
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
 button { font: inherit; cursor: pointer; }
 .actions button:not(.link) { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; }

@@ -6,7 +6,7 @@
 import { AutkPlot, PlotEvent } from '@urban-toolkit/autk-plot';
 import type { FeatureCollection, Point } from 'geojson';
 import type { Scenario } from './catalog';
-import { Latest } from './latest';
+import { Latest } from '@urban-toolkit/autk-ui';
 import { $ } from './page';
 import { depthSeries } from './pane';
 import type { LonLat, Side } from './state';

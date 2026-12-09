@@ -122,12 +122,12 @@ export const label = (s: Scenario) =>
  */
 export interface Display {
   scenario: Scenario;
-  layers: Variable[];
+  layers: readonly Variable[];
   /** The frame shown, or null for the maxima. */
   frame: number | null;
 }
 
-export function display(scenario: Scenario, layers: Variable[], frame: number | null): Display {
+export function display(scenario: Scenario, layers: readonly Variable[], frame: number | null): Display {
   const frames = scenario.frames;
   return { scenario, layers, frame: frame !== null && frames ? Math.min(Math.max(frame, 0), frames.count - 1) : null };
 }

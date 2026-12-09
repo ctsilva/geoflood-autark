@@ -7,8 +7,8 @@ import type { App } from './page';
 import type { Pane } from './pane';
 import { DEFAULT_WEIGHTS, edgeCosts, isolated, nearestNode, parseFlood, parseGraph, routeLine, shortestPath, summarize } from './routing';
 import type { RouteSummary, StreetFlood, StreetGraph } from './routing';
-import { S } from './state';
-import type { LonLat } from './state';
+import { page, settings } from './state';
+import type { LonLat, View } from './state';
 
 type End = 'from' | 'to';
 
@@ -30,25 +30,21 @@ export class RouteCard {
     $('#pick-from').addEventListener('click', () => this.setPicking(this.picking === 'from' ? null : 'from'));
     $('#pick-to').addEventListener('click', () => this.setPicking(this.picking === 'to' ? null : 'to'));
     $('#clear-route').addEventListener('click', () => {
-      S.from = S.to = null;
       this.setPicking(null);
-      this.changed();
+      this.changed({ from: null, to: null });
     });
     $('#reset-weights').addEventListener('click', () => {
-      S.weights = { ...DEFAULT_WEIGHTS };
-      this.changed();
+      this.changed({ rw: DEFAULT_WEIGHTS });
     });
     for (const key of WEIGHTS) {
       const input = $<HTMLInputElement>(`#route-${key}`);
       input.addEventListener('input', () => { $(`#route-${key}-value`).textContent = input.value; });
       input.addEventListener('change', () => {
-        S.weights = { ...S.weights, [key]: Number(input.value) };
-        this.changed();
+        this.changed({ rw: { ...settings.value.rw, [key]: Number(input.value) } });
       });
     }
     $<HTMLSelectElement>('#route-closed').addEventListener('change', e => {
-      S.weights = { ...S.weights, closed: Number((e.target as HTMLSelectElement).value) };
-      this.changed();
+      this.changed({ rw: { ...settings.value.rw, closed: Number((e.target as HTMLSelectElement).value) } });
     });
     window.addEventListener('keydown', e => { if (e.key === 'Escape') this.setPicking(null); });
   }
@@ -66,22 +62,23 @@ export class RouteCard {
       $('#route-result').innerHTML = `<p class="hint">No street within ${SNAP_M} m of that point; pick another.</p>`;
       return;
     }
-    S[this.picking] = [graph.lon[near.node], graph.lat[near.node]];
+    const end = this.picking;
     // After the start, go on to the end unless it is set.
-    this.setPicking(this.picking === 'from' && !S.to ? 'to' : null);
-    this.changed();
+    this.setPicking(end === 'from' && !settings.value.to ? 'to' : null);
+    this.changed({ [end]: [graph.lon[near.node], graph.lat[near.node]] });
   }
 
   /** Compute and draw the routes on each pane with that pane's scenario, and list what each route meets. */
   async refresh() {
     const mine = ++this.request;
     const card = $('#route-card');
-    card.hidden = !S.region?.streets;
+    card.hidden = !page.region?.streets;
     if (card.hidden) return;
+    const v = settings.value;
     this.renderWeights();
     const panes = this.app.panes();
-    $('#clear-route').hidden = !S.from && !S.to;
-    if (!S.from && !S.to) {
+    $('#clear-route').hidden = !v.from && !v.to;
+    if (!v.from && !v.to) {
       for (const [, pane] of panes) pane.showRoute();
       $('#route-result').innerHTML = '';
       return;
@@ -89,32 +86,32 @@ export class RouteCard {
     try {
       const graph = await this.loadGraph();
       const node = (p: LonLat | null) => p ? nearestNode(graph, p[0], p[1])?.node ?? null : null;
-      const from = node(S.from), to = node(S.to);
+      const from = node(v.from), to = node(v.to);
       const tables: string[] = [];
       for (const [side, pane] of panes) {
-        if (from === null || to === null) { pane.showRoute(null, null, S.from, S.to); continue; }
+        if (from === null || to === null) { pane.showRoute(null, null, v.from, v.to); continue; }
         const scenario = this.app.scenario(side);
         const flood = scenario.routing ? await this.loadFlood(scenario.routing, graph) : null;
         if (mine !== this.request) return;
-        const shortest = shortestPath(graph, edgeCosts(graph, null, S.weights), from, to);
-        const costs = flood && edgeCosts(graph, flood, S.weights);
+        const shortest = shortestPath(graph, edgeCosts(graph, null, v.rw), from, to);
+        const costs = flood && edgeCosts(graph, flood, v.rw);
         const aware = costs ? shortestPath(graph, costs, from, to) : shortest;
-        pane.showRoute(aware && routeLine(graph, aware), shortest && routeLine(graph, shortest), S.from, S.to);
+        pane.showRoute(aware && routeLine(graph, aware), shortest && routeLine(graph, shortest), v.from, v.to);
         const cutOff = costs ? ([[from, 'start'], [to, 'end']] as const).filter(([n]) => isolated(graph, costs, n)).map(([, name]) => name) : [];
-        tables.push(routeTable(S.split ? label(scenario) : '', flood !== null,
+        tables.push(routeTable(v.split ? label(scenario) : '', flood !== null,
           aware && summarize(graph, flood, aware), shortest && summarize(graph, flood, shortest), cutOff));
       }
       if (mine !== this.request) return;
-      $('#route-result').innerHTML = tables.join('') || `<p class="hint">Now pick the ${S.from ? 'end' : 'start'}.</p>`;
+      $('#route-result').innerHTML = tables.join('') || `<p class="hint">Now pick the ${v.from ? 'end' : 'start'}.</p>`;
     } catch (e) {
       console.error(e);
       $('#route-result').innerHTML = `<p class="hint error">Routing failed: ${errorText(e)}</p>`;
     }
   }
 
-  /** The ends or weights changed: record them (a history entry) and route again. */
-  private changed() {
-    this.app.commit(true);
+  /** Change the ends or weights (a history entry) and route again. */
+  private changed(values: Partial<View>) {
+    settings.update(values, { history: 'push' });
     void this.refresh();
   }
 
@@ -131,16 +128,16 @@ export class RouteCard {
 
   private renderWeights() {
     for (const key of WEIGHTS) {
-      $<HTMLInputElement>(`#route-${key}`).value = String(S.weights[key]);
-      $(`#route-${key}-value`).textContent = String(S.weights[key]);
+      $<HTMLInputElement>(`#route-${key}`).value = String(settings.value.rw[key]);
+      $(`#route-${key}-value`).textContent = String(settings.value.rw[key]);
     }
-    $<HTMLSelectElement>('#route-closed').value = String(S.weights.closed);
+    $<HTMLSelectElement>('#route-closed').value = String(settings.value.rw.closed);
   }
 
   /** The region's street graph, fetched once. */
   private loadGraph(): Promise<StreetGraph> {
     if (!this.graph) {
-      const url = `/data/${S.region!.streets}`;
+      const url = `/data/${page.region!.streets}`;
       this.graph = fetch(url).then(r => {
         if (!r.ok) throw new Error(`Missing street graph ${url}: run "npm run prepare-data"`);
         return r.json();

@@ -1,54 +1,19 @@
-// What the page remembers, and the view as a readable URL hash, so a link reproduces it:
+// What the page remembers. The view is one autk-ui state model, `settings`, kept in the URL hash so a link
+// reproduces it (main.ts binds it):
 //   #region=nyc&left=coastal.2080.escr&right=coastal.2080&layer=depth,vulnerability&split=1&mode=3d&frame=12
-//    &cam=-73.97750,40.71750,16.20,60.0,29.0&point=-73.97679,40.72368
+//    &cam=-73.9775,40.7175,16.2,60,29&point=-73.97679,40.72368
 // layer lists the layers drawn, bottom first; cam is longitude, latitude, zoom, pitch and bearing; point is the
 // inspected location; from and to are the ends of the flood-aware route, rw its weights when not the defaults
-// (depth, velocity, vulnerability, first closed class).
+// (depth, velocity, vulnerability, first closed class). What a link does not hold is in `page` and `inspect`.
+import { choice, choices, custom, flag, integer, list, numbers, omitDefault } from '@urban-toolkit/autk-ui';
+import type { Codec, Values } from '@urban-toolkit/autk-ui';
 import { VARIABLES } from './catalog';
-import type { Choice, Driver, Region, Variable } from './catalog';
-import type { Mode } from './pane';
+import type { Choice, Driver, Region } from './catalog';
 import { DEFAULT_WEIGHTS } from './routing';
 import type { Weights } from './routing';
 
 export type Side = 'left' | 'right';
-export type LonLat = [number, number];
-
-/** The page's state. Everything in it except the region object and inspectMode is in the URL hash. */
-export const S = {
-  regionId: '',
-  region: null as Region | null,
-  left: { driver: 'coastal', slr: 'current', escr: false } as Choice,
-  right: { driver: 'coastal', slr: 'current', escr: true } as Choice,
-  /** The layers drawn, bottom to top, in the order of VARIABLES; never empty. */
-  layers: ['depth'] as Variable[],
-  split: false,
-  mode: '3d' as Mode,
-  /** The depth frame shown, or null for the scenario's maximum. */
-  frame: null as number | null,
-  /** The inspected point, and what the point card draws under its values. */
-  point: null as LonLat | null,
-  inspectMode: 'human' as 'human' | 'map',
-  /** The camera, when it has moved from the region's default view (or the URL gave one). */
-  camera: null as Camera | null,
-  /** The ends of the flood-aware route, lon/lat, and how streets are weighted and closed. */
-  from: null as LonLat | null,
-  to: null as LonLat | null,
-  weights: { ...DEFAULT_WEIGHTS } as Weights,
-};
-
-export interface Camera { lon: number; lat: number; zoom: number; pitch: number; bearing: number }
-
-/** Layers in drawing order, without repeats or unknown names. */
-export const orderLayers = (layers: readonly string[]): Variable[] => VARIABLES.filter(v => layers.includes(v));
-
-/** Turn one layer on or off; the last layer stays on. */
-export function toggleLayer(layers: readonly Variable[], v: Variable): Variable[] {
-  if (!layers.includes(v)) return orderLayers([...layers, v]);
-  return layers.length > 1 ? layers.filter(x => x !== v) : [...layers];
-}
-
-/** The choice of one side of the view. */
-export const choice = (side: Side): Choice => side === 'left' ? S.left : S.right;
+export type LonLat = readonly number[];
 
 const DRIVERS: Driver[] = ['coastal', 'pluvial', 'compound'];
 
@@ -61,96 +26,91 @@ export function decodeChoice(text: string | null): Choice | null {
   return { driver: driver as Driver, slr, escr: escr === 'escr' };
 }
 
+/** One side's scenario choice, written as driver.slr[.escr]. */
+const scenario = (fallback: Choice) => custom<Choice>(raw => decodeChoice(raw) ?? fallback, encodeChoice);
+
+/** A longitude and latitude, to 5 decimals (about 1 m). */
+const lonLat = numbers(2, { digits: 5, valid: ([lon, lat]) => Math.abs(lon) <= 180 && Math.abs(lat) <= 90 });
+
+/** The route's street weights, written only when they are not the defaults. */
+const weights = custom<Weights>(raw => {
+  const w = raw?.split(',').map(Number);
+  return w && w.length === 4 && w.every(Number.isFinite) && w.slice(0, 3).every(x => x >= 0) && w[3] >= 1 && w[3] <= 5
+    ? { depth: w[0], velocity: w[1], vulnerability: w[2], closed: Math.round(w[3]) } : DEFAULT_WEIGHTS;
+}, w => {
+  const d = DEFAULT_WEIGHTS;
+  const same = w.depth === d.depth && w.velocity === d.velocity && w.vulnerability === d.vulnerability && w.closed === d.closed;
+  return same ? null : [w.depth, w.velocity, w.vulnerability, w.closed].join(',');
+});
+
+export const fields = {
+  region: custom<string>(raw => raw ?? '', id => id || null),
+  left: scenario({ driver: 'coastal', slr: 'current', escr: false }),
+  right: omitDefault(scenario({ driver: 'coastal', slr: 'current', escr: true })),
+  /** The layers drawn, bottom to top, in the order of VARIABLES; the layer buttons keep at least one on. */
+  layer: list(choice(VARIABLES, 'depth'), ['depth'], { order: 'options' }),
+  split: flag(),
+  mode: choice(['3d', '2d'], '3d'),
+  /** The depth frame shown, or null for the scenario's maximum. */
+  frame: integer({ min: 0, fallback: null }),
+  /** The camera, when it has moved from the region's default view (or the URL gave one). */
+  cam: numbers(5, {
+    digits: [5, 5, 2, 1, 1],
+    valid: ([lon, lat, zoom, pitch]) => Math.abs(lon) <= 180 && Math.abs(lat) <= 85 && zoom >= 0 && zoom <= 24 && pitch >= 0 && pitch <= 85,
+  }),
+  /** The inspected point. */
+  point: lonLat,
+  /** The ends of the flood-aware route, and how streets are weighted and closed. */
+  from: lonLat,
+  to: lonLat,
+  rw: weights,
+};
+type Key = keyof typeof fields;
+
+/** The view: everything a link reproduces. Read `settings.value`; change it with `settings.set` or `settings.update`. */
+export const settings = choices(fields);
+export type View = Values<typeof fields>;
+
+/** What the page holds beyond the view: the region's catalog entry. */
+export const page = { region: null as Region | null };
+
+/** What the point card draws under its values: not part of a link. */
+export const inspect = choices({ mode: choice(['human', 'map'], 'human') });
+
+/** A view stored as a hash (a figure, a saved view), as the model would hold it. */
+export function readView(hash: string): View {
+  const probe = choices(fields);
+  probe.restore(new URLSearchParams(hash.replace(/^#/, '')));
+  return probe.value;
+}
+
+/** A field of a view as its URL text, to compare views. */
+const text = (key: Key, view: View) => (fields[key] as Codec<unknown>).format(view[key]);
+
+/** Whether a view stored as a hash is the view on screen. */
+export function isShown(hash: string): boolean {
+  const view = readView(hash);
+  return (Object.keys(fields) as Key[]).every(key => text(key, view) === text(key, settings.value));
+}
+
 /**
  * Whether the region has exactly the scenario of each side a view's hash shows. The scenario controls fall back to
  * the closest scenario; a paper figure must not, since it would show something else under the figure's name.
  */
 export function viewAvailable(region: Region, hash: string): boolean {
-  const p = new URLSearchParams(hash.replace(/^#/, ''));
-  return (p.get('split') === '1' ? ['left', 'right'] : ['left']).every(side => {
-    const c = decodeChoice(p.get(side));
-    return !!c && region.scenarios.some(s => s.driver === c.driver && s.slr === c.slr && s.escr === c.escr);
-  });
+  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const view = readView(hash);
+  const has = (c: Choice) => region.scenarios.some(s => s.driver === c.driver && s.slr === c.slr && s.escr === c.escr);
+  // A missing right side means its default, which the app leaves out of links; a missing left side is no view.
+  return params.has('left') && has(view.left) && (!view.split || has(view.right));
 }
 
-/** The state as a URL hash (without the #). */
-export function encodeHash(): string {
-  const p = new URLSearchParams();
-  if (S.region) p.set('region', S.region.id);
-  p.set('left', encodeChoice(S.left));
-  if (S.split) p.set('right', encodeChoice(S.right));
-  p.set('layer', S.layers.join(','));
-  if (S.split) p.set('split', '1');
-  p.set('mode', S.mode);
-  if (S.frame !== null) p.set('frame', String(S.frame));
-  if (S.camera) {
-    const c = S.camera;
-    p.set('cam', [c.lon.toFixed(5), c.lat.toFixed(5), c.zoom.toFixed(2), c.pitch.toFixed(1), c.bearing.toFixed(1)].join(','));
+/** A view as a hash (without the #), as the URL would show it: for saving the view now. */
+export function viewHash(view: View = settings.value): string {
+  const params = new URLSearchParams();
+  for (const key of Object.keys(fields) as Key[]) {
+    const value = text(key, view);
+    if (value !== null) params.set(key, value);
   }
-  const lonLatText = ([lon, lat]: LonLat) => `${lon.toFixed(5)},${lat.toFixed(5)}`;
-  if (S.point) p.set('point', lonLatText(S.point));
-  if (S.from) p.set('from', lonLatText(S.from));
-  if (S.to) p.set('to', lonLatText(S.to));
-  const w = S.weights, d = DEFAULT_WEIGHTS;
-  if ((S.from || S.to) && (w.depth !== d.depth || w.velocity !== d.velocity || w.vulnerability !== d.vulnerability || w.closed !== d.closed)) {
-    p.set('rw', [w.depth, w.velocity, w.vulnerability, w.closed].join(','));
-  }
-  // Keep commas readable: URLSearchParams escapes them, and the hash does not need it.
-  return p.toString().replaceAll('%2C', ',');
-}
-
-/**
- * Put the state in the address bar. `push` adds a history entry, so the browser's Back returns to the previous view;
- * nothing is added when the hash has not changed.
- */
-export function writeHash(push = false) {
-  const hash = `#${encodeHash()}`;
-  if (hash === location.hash) return;
-  if (push) history.pushState(null, '', hash);
-  else history.replaceState(null, '', hash);
-}
-
-/** Set the state from a URL hash; anything missing or invalid takes its default. */
-export function decodeHash(hash: string) {
-  const p = new URLSearchParams(hash.replace(/^#/, ''));
-  S.regionId = p.get('region') ?? '';
-  S.left = decodeChoice(p.get('left')) ?? S.left;
-  S.right = decodeChoice(p.get('right')) ?? S.right;
-  const layers = orderLayers(p.get('layer')?.split(',') ?? []);
-  if (layers.length) S.layers = layers;
-  S.split = p.get('split') === '1';
-  S.mode = p.get('mode') === '2d' ? '2d' : '3d';
-  const frame = Number(p.get('frame'));
-  S.frame = p.has('frame') && Number.isInteger(frame) && frame >= 0 ? frame : null;
-  S.camera = decodeCamera(p.get('cam'));
-  S.point = lonLat(p.get('point'));
-  S.from = lonLat(p.get('from'));
-  S.to = lonLat(p.get('to'));
-  const rw = numbers(p.get('rw'), 4);
-  S.weights = rw && rw.slice(0, 3).every(x => x >= 0) && rw[3] >= 1 && rw[3] <= 5
-    ? { depth: rw[0], velocity: rw[1], vulnerability: rw[2], closed: Math.round(rw[3]) } : { ...DEFAULT_WEIGHTS };
-}
-
-function lonLat(text: string | null): LonLat | null {
-  const v = numbers(text, 2);
-  return v && Math.abs(v[0]) <= 180 && Math.abs(v[1]) <= 90 ? [v[0], v[1]] : null;
-}
-
-function numbers(text: string | null, count: number): number[] | null {
-  const values = text?.split(',').map(Number);
-  return values && values.length === count && values.every(Number.isFinite) ? values : null;
-}
-
-/** A camera from the hash's `cam` value, or null when it is missing or out of range. */
-export function decodeCamera(text: string | null): Camera | null {
-  const v = numbers(text, 5);
-  if (!v) return null;
-  const [lon, lat, zoom, pitch, bearing] = v as [number, number, number, number, number];
-  if (Math.abs(lon) > 180 || Math.abs(lat) > 85 || zoom < 0 || zoom > 24 || pitch < 0 || pitch > 85) return null;
-  return { lon, lat, zoom, pitch, bearing };
-}
-
-/** Set the state from the address bar. */
-export function readHash() {
-  decodeHash(location.hash);
+  return params.toString().replaceAll('%2C', ',');
 }

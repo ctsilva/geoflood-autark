@@ -4,11 +4,11 @@ import { label } from './catalog';
 import type { Scenario } from './catalog';
 import { humanDepthSvg } from './human';
 import { DepthChart } from './depth-chart';
-import { Latest } from './latest';
 import { Overview } from './pane';
-import { $, buttonGroup } from './page';
+import { Latest, segmented } from '@urban-toolkit/autk-ui';
+import { $ } from './page';
 import type { App } from './page';
-import { S } from './state';
+import { inspect, page, settings } from './state';
 import type { LonLat, Side } from './state';
 import { CLASSES } from './styles';
 
@@ -18,30 +18,26 @@ const fmt = (v: number | null | undefined, unit: string) =>
 
 export class PointCard {
   private readonly overview = new Overview($<HTMLCanvasElement>('#overview'));
-  private readonly renderMode: () => void;
   private readonly depth: DepthChart;
   /** A newer inspection, or clearing the point, makes a reading still in progress obsolete. */
   private readonly reading = new Latest();
 
   constructor(private readonly app: App) {
     this.depth = new DepthChart($('#depth-chart'), frame => app.goToFrame(frame));
-    this.renderMode = buttonGroup($('#inspect-mode'), [['human', 'Human depth'], ['map', '2D map']], id => S.inspectMode === id, id => {
-      S.inspectMode = id as typeof S.inspectMode;
-      this.renderMode();
-      void this.refresh();
-    });
+    const modes = segmented(inspect, 'mode', { label: 'Overlay', className: 'seg', text: m => m === 'human' ? 'Human depth' : '2D map' });
+    $('#inspect-mode').replaceWith(Object.assign(modes.element, { id: 'inspect-mode' }));
+    inspect.onChange(() => void this.refresh());
   }
 
   /** Inspect a point: remember it (a history entry, so Back returns to the previous point) and read its values. */
   async inspect(point: LonLat) {
-    S.point = point;
-    this.app.commit(true);
+    settings.set('point', point, { history: 'push' });
     await this.refresh();
   }
 
   /** Read and list the values at the inspected point again, after the scenario, layer or frame changed. */
   async refresh() {
-    const point = S.point;
+    const { point, split, frame, layer } = settings.value;
     if (!point) return;
     const current = this.reading.start();
     // What is on screen now: the reading below is shown against it, even if the view changes while it runs.
@@ -64,21 +60,22 @@ export class PointCard {
         ${cls ? `<tr><td colspan="2" class="hint">${cls.text}</td></tr>` : ''}`;
     };
     const heading = (side: Side, scenario: Scenario) =>
-      S.split ? `<tr><th colspan="2">${side === 'left' ? 'Left' : 'Right'}: ${label(scenario)}</th></tr>` : '';
+      split ? `<tr><th colspan="2">${side === 'left' ? 'Left' : 'Right'}: ${label(scenario)}</th></tr>` : '';
     $('#inspect-values').innerHTML = `<tr><td>Location</td><td>${point[1].toFixed(5)}, ${point[0].toFixed(5)}</td></tr>` +
       panes.map((p, i) => heading(p.side, p.scenario) + rows(values[i], p.frame)).join('');
     $('#inspect-hint').hidden = true;
     $('#inspect-body').hidden = false;
     // Depth over time, when the left scenario is animated (the animation follows the left side).
-    if (animated) void this.depth.show(point, animated, S.frame);
+    if (animated) void this.depth.show(point, animated, frame);
     else this.depth.hide();
 
     // The figure and the overview show the left side (the overview its top layer only: stacked colors would not
     // read at that size). With no reading there is no figure: drawing one would say "dry".
-    $('#human').hidden = S.inspectMode !== 'human';
+    const mode = inspect.value.mode;
+    $('#human').hidden = mode !== 'human';
     $('#human').innerHTML = values[0] ? humanDepthSvg(values[0][0]) : '<p class="hint">No flood data here.</p>';
-    $('#overview').hidden = S.inspectMode !== 'map';
-    if (S.inspectMode === 'map') await this.overview.show(S.region!, panes[0].scenario, S.layers[S.layers.length - 1], point);
+    $('#overview').hidden = mode !== 'map';
+    if (mode === 'map') await this.overview.show(page.region!, panes[0].scenario, layer[layer.length - 1], point);
   }
 
   /** Forget the inspected point (a view without one was opened). */

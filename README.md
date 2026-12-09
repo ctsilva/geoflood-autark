@@ -15,10 +15,13 @@ raised parks and the red line its wall and tie-ins.*
 
 Needs a browser with WebGPU (recent Chrome or Edge). Autark is linked from a sibling checkout (`../autark`), because
 what the viewer uses (the COG reader, GPU raster coloring, raster Identify, `setRasterColorStyle`, and `autk-plot`'s
-linked hover) is not all in the published `5.0.0-rc.3`. Build that commit first, then the app:
+linked hover) is not all in the published `5.0.0-rc.3`. The view's state, its link, the button groups and the guards
+against late map reads come from `autk-ui`, a prototype of shared Autark UI utilities, also linked from a sibling
+checkout (`../autark-ui`, commit `306021f`; not published yet). Build both first, then the app:
 
     git clone https://github.com/ctsilva/autark.git ../autark
     (cd ../autark && git checkout 4bfd0b3b && npm install && make build)   # feat/set-raster-color-style
+    (cd ../autark-ui && git checkout 306021f && npm ci && npm run build)
     npm install
     brew install gdal        # once: the GDAL library that the Python bindings compile against
     npm run prepare-data     # once: elevation, buildings, model runs, COGs and the catalog (about an hour)
@@ -346,12 +349,12 @@ locations and scenarios.
 | `src/route-card.ts` | The routing card: picking the ends, loading the street data, drawing the routes and their tables |
 | `src/risk-card.ts` | The buildings-at-risk card: an `autk-plot` bar chart per pane, linked with the maps' buildings |
 | `src/depth-chart.ts` | Depth over time at the inspected point: an `autk-plot` line chart that shows the clicked frame |
-| `src/page.ts` | DOM helpers, and the `App` interface through which the cards reach the panes and the URL |
+| `src/page.ts` | DOM helpers, and the `App` interface through which the cards reach the panes |
 | `src/frames.ts` | Which bands of the frames COG are read together |
 | `src/styles.ts` | Color stops and legends for depth, velocity and the vulnerability classes |
 | `src/human.ts` | The human-depth figure (adult 1.8 m, child 1.1 m) |
 | `src/routing.ts` | Flood-aware routing: the street graph, edge costs, Dijkstra and route summaries |
-| `src/state.ts` | What the page remembers, and the view (camera included) as a URL hash |
+| `src/state.ts` | The view as an `autk-ui` state model (scenarios, layers, frame, camera, point, route), its fields' URL form, and comparing views |
 | `src/views.ts` | Views saved in the browser |
 | `scripts/prepare.py` | Downloads, model grid, runs, COGs, the street graph and its flood per scenario, each building's flood per scenario, and `scenarios.json` |
 | `scripts/flood-sim.jl` | The local-inertial flood model, in Julia (multithreaded) |

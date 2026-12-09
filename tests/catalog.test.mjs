@@ -45,42 +45,33 @@ test('the options follow the driver', () => {
 });
 
 test('the view round-trips through the URL hash', () => {
-  const { S, encodeHash, decodeHash } = state;
-  Object.assign(S, { region, left: { driver: 'coastal', slr: '2080', escr: true }, right: { driver: 'pluvial', slr: 'current', escr: false },
-    layers: ['depth', 'vulnerability'], split: true, mode: '2d', frame: 7 });
-  const hash = encodeHash();
+  const { settings, viewHash, readView } = state;
+  settings.update({ region: 'r', left: { driver: 'coastal', slr: '2080', escr: true }, right: { driver: 'pluvial', slr: 'current', escr: false },
+    layer: ['depth', 'vulnerability'], split: true, mode: '2d', frame: 7 });
+  const hash = viewHash();
   assert.equal(hash, 'region=r&left=coastal.2080.escr&right=pluvial.current&layer=depth,vulnerability&split=1&mode=2d&frame=7');
-  Object.assign(S, { left: null, right: null, layers: ['velocity'], split: false, mode: '3d', frame: null });
-  decodeHash(`#${hash}`);
-  assert.deepEqual(S.left, { driver: 'coastal', slr: '2080', escr: true });
-  assert.deepEqual(S.right, { driver: 'pluvial', slr: 'current', escr: false });
-  assert.deepEqual(S.layers, ['depth', 'vulnerability']);
-  assert.equal(S.split, true);
-  assert.equal(S.mode, '2d');
-  assert.equal(S.frame, 7);
+  const view = readView(`#${hash}`);
+  assert.deepEqual(view.left, { driver: 'coastal', slr: '2080', escr: true });
+  assert.deepEqual(view.right, { driver: 'pluvial', slr: 'current', escr: false });
+  assert.deepEqual(view.layer, ['depth', 'vulnerability']);
+  assert.equal(view.split, true);
+  assert.equal(view.mode, '2d');
+  assert.equal(view.frame, 7);
+  assert.ok(state.isShown(`#${hash}`));
+  assert.ok(!state.isShown(`#${hash.replace('frame=7', 'frame=8')}`));
 });
 
-test('a bad hash keeps the defaults', () => {
-  const { S, decodeHash } = state;
-  S.left = { driver: 'coastal', slr: 'current', escr: false };
-  decodeHash('#left=tsunami.1&layer=nonsense&frame=-2');
-  assert.deepEqual(S.left, { driver: 'coastal', slr: 'current', escr: false });
-  assert.equal(S.frame, null);
+test('a bad hash gives the defaults', () => {
+  const view = state.readView('#left=tsunami.1&layer=nonsense&frame=-2');
+  assert.deepEqual(view.left, { driver: 'coastal', slr: 'current', escr: false });
+  assert.deepEqual(view.layer, ['depth']);
+  assert.equal(view.frame, null);
 });
 
-test('layers are drawn depth first, the last one stays on, and old one-layer links still open', () => {
-  const { S, decodeHash, orderLayers, toggleLayer } = state;
-  assert.deepEqual(orderLayers(['vulnerability', 'depth', 'depth', 'nonsense']), ['depth', 'vulnerability']);
-  assert.deepEqual(toggleLayer(['vulnerability'], 'depth'), ['depth', 'vulnerability']);
-  assert.deepEqual(toggleLayer(['depth', 'vulnerability'], 'depth'), ['vulnerability']);
-  assert.deepEqual(toggleLayer(['velocity'], 'velocity'), ['velocity']);
-  S.layers = ['depth'];
-  decodeHash('#left=coastal.current&layer=velocity');
-  assert.deepEqual(S.layers, ['velocity']);
-  decodeHash('#left=coastal.current&layer=vulnerability,velocity');
-  assert.deepEqual(S.layers, ['velocity', 'vulnerability']);
-  decodeHash('#left=coastal.current&layer=nonsense');
-  assert.deepEqual(S.layers, ['velocity', 'vulnerability'], 'an unknown layer keeps the current ones');
+test('layers are drawn depth first, and old one-layer links still open', () => {
+  assert.deepEqual(state.readView('#layer=velocity').layer, ['velocity']);
+  assert.deepEqual(state.readView('#layer=vulnerability,velocity').layer, ['velocity', 'vulnerability']);
+  assert.equal(state.viewHash({ ...state.readView(''), layer: ['vulnerability', 'depth'] }).match(/layer=([^&]*)/)[1], 'depth,vulnerability');
 });
 
 test('layers over the lowest are drawn partly transparent', () => {
@@ -108,25 +99,33 @@ test('frames are read in chunks, the last one shorter', () => {
   assert.deepEqual(frames.frameChunk(48, 49), { bands: [48], index: 0 });
 });
 
-test('the camera and the inspected point round-trip through the URL hash', () => {
-  const { S, encodeHash, decodeHash } = state;
-  Object.assign(S, { region, left: { driver: 'coastal', slr: 'current', escr: false }, split: false, frame: null, mode: '3d',
-    camera: { lon: -73.977501, lat: 40.7175, zoom: 16.2, pitch: 55, bearing: -29 }, point: [-74.00802, 40.7172] });
-  const hash = encodeHash();
-  assert.match(hash, /&cam=-73\.97750,40\.71750,16\.20,55\.0,-29\.0&point=-74\.00802,40\.71720$/);
-  Object.assign(S, { camera: null, point: null });
-  decodeHash(`#${hash}`);
-  assert.deepEqual(S.camera, { lon: -73.9775, lat: 40.7175, zoom: 16.2, pitch: 55, bearing: -29 });
-  assert.deepEqual(S.point, [-74.00802, 40.7172]);
-  decodeHash('#left=coastal.current');
-  assert.equal(S.camera, null, 'a hash without a camera means the default view');
-  assert.equal(S.point, null);
+test('the camera and the inspected point round-trip through the URL hash, rounded', () => {
+  const { settings, viewHash, readView } = state;
+  settings.update({ split: false, frame: null, cam: [-73.977501, 40.7175, 16.2, 55, -29], point: [-74.008021, 40.7172] });
+  const hash = viewHash();
+  assert.match(hash, /&cam=-73\.9775,40\.7175,16\.2,55,-29&point=-74\.00802,40\.7172$/);
+  assert.deepEqual(settings.value.cam, [-73.9775, 40.7175, 16.2, 55, -29], 'the view holds what the link restores');
+  const view = readView(`#${hash}`);
+  assert.deepEqual(view.cam, [-73.9775, 40.7175, 16.2, 55, -29]);
+  assert.deepEqual(view.point, [-74.00802, 40.7172]);
+  assert.equal(readView('#left=coastal.current').cam, null, 'a hash without a camera means the default view');
+  assert.equal(readView('#left=coastal.current').point, null);
+  assert.deepEqual(readView('#cam=-73.97900,40.71800,15.70,55.0,15.0').cam, [-73.979, 40.718, 15.7, 55, 15], 'links written before');
 });
 
 test('a malformed camera is ignored', () => {
   for (const text of ['1,2,3', '-74,40,16,95,0', '-74,95,16,50,0', 'a,b,c,d,e', '-74,40,16,50,0,9']) {
-    assert.equal(state.decodeCamera(text), null, text);
+    assert.equal(state.readView(`#cam=${text}`).cam, null, text);
   }
+});
+
+test('route weights are written only when they differ from the defaults', () => {
+  const { settings, viewHash } = state;
+  settings.update({ rw: { depth: 2, velocity: 1, vulnerability: 1, closed: 2 } });
+  assert.doesNotMatch(viewHash(), /rw=/);
+  settings.update({ rw: { depth: 5, velocity: 1, vulnerability: 1, closed: 4 } });
+  assert.match(viewHash(), /rw=5,1,1,4/);
+  assert.deepEqual(state.readView('#rw=5,1,1,9').rw, { depth: 2, velocity: 1, vulnerability: 1, closed: 2 });
 });
 
 test('saved views are kept per region, replaced by name and deleted', () => {
@@ -148,16 +147,15 @@ test('every figure view of the catalog opens an existing scenario with a camera'
   const cat = JSON.parse(await readFile(new URL('../public/data/scenarios.json', import.meta.url), 'utf8'));
   const nyc = cat.regions[0];
   assert.ok(nyc.figures.length >= 8);
-  const { S, decodeHash, encodeHash } = state;
-  S.region = nyc;
+  const { readView, viewHash } = state;
   for (const figure of nyc.figures) {
-    decodeHash(figure.hash);
-    assert.ok(S.camera, figure.label);
-    for (const choice of S.split ? [S.left, S.right] : [S.left]) {
+    const view = readView(figure.hash);
+    assert.ok(view.cam, figure.label);
+    for (const choice of view.split ? [view.left, view.right] : [view.left]) {
       const found = catalog.findScenario(nyc, choice);
       assert.deepEqual([found.driver, found.slr, found.escr], [choice.driver, choice.slr, choice.escr], figure.label);
     }
-    assert.equal(`#${encodeHash()}`, figure.hash, `${figure.label} is written as the viewer writes it`);
+    assert.equal(`#${viewHash(view)}`, figure.hash, `${figure.label} is written as the viewer writes it`);
   }
 });
 
@@ -212,18 +210,17 @@ test('a picked point snaps to the nearest street vertex', () => {
 });
 
 test('the route ends and its weights round-trip through the URL hash; default weights are not written', () => {
-  const { S, encodeHash, decodeHash } = state;
-  Object.assign(S, { region, left: { driver: 'coastal', slr: 'current', escr: false }, split: false, frame: null, mode: '3d',
-    camera: null, point: null, layers: ['depth'], from: [-73.98, 40.72], to: [-73.97, 40.73], weights: { ...routing.DEFAULT_WEIGHTS } });
-  assert.match(encodeHash(), /&from=-73\.98000,40\.72000&to=-73\.97000,40\.73000$/);
-  S.weights = { depth: 4, velocity: 0, vulnerability: 1.5, closed: 3 };
-  const hash = encodeHash();
+  const { settings, viewHash, readView } = state;
+  settings.update({ region: 'r', left: { driver: 'coastal', slr: 'current', escr: false }, split: false, frame: null, mode: '3d',
+    cam: null, point: null, layer: ['depth'], from: [-73.98, 40.72], to: [-73.97, 40.73], rw: { ...routing.DEFAULT_WEIGHTS } });
+  assert.match(viewHash(), /&from=-73\.98,40\.72&to=-73\.97,40\.73$/);
+  settings.set('rw', { depth: 4, velocity: 0, vulnerability: 1.5, closed: 3 });
+  const hash = viewHash();
   assert.match(hash, /&rw=4,0,1\.5,3$/);
-  Object.assign(S, { from: null, to: null, weights: { ...routing.DEFAULT_WEIGHTS } });
-  decodeHash(`#${hash}`);
-  assert.deepEqual([S.from, S.to, S.weights], [[-73.98, 40.72], [-73.97, 40.73], { depth: 4, velocity: 0, vulnerability: 1.5, closed: 3 }]);
-  decodeHash('#left=coastal.current&rw=1,2,3,9');
-  assert.deepEqual([S.from, S.weights], [null, routing.DEFAULT_WEIGHTS]);
+  const view = readView(`#${hash}`);
+  assert.deepEqual([view.from, view.to, view.rw], [[-73.98, 40.72], [-73.97, 40.73], { depth: 4, velocity: 0, vulnerability: 1.5, closed: 3 }]);
+  const plain = readView('#left=coastal.current&rw=1,2,3,9');
+  assert.deepEqual([plain.from, plain.rw], [null, routing.DEFAULT_WEIGHTS]);
 });
 
 test('viewAvailable: a figure needs exactly the scenario of each side it shows', () => {

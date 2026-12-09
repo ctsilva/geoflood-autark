@@ -121,7 +121,7 @@ export class Pane {
     this.animating = frame !== null;   // display() gives a frame only to a scenario that has frames
     const file = this.animating ? scenario.frames!.file : scenario.file;
     const chunk = this.animating ? frameChunk(frame!, scenario.frames!.count) : null;
-    const drawn: Variable[] = this.animating ? ['depth'] : layers;
+    const drawn: readonly Variable[] = this.animating ? ['depth'] : layers;
     const bands = drawn.map(v => chunk ? chunk.index : BAND[v]);
     const styles = drawn.map((v, i) => colorStyle(v, bands[i], i === 0 ? ALPHA : OVER_ALPHA));
     const key = sourceKey(file, chunk?.bands);
@@ -183,7 +183,7 @@ export class Pane {
     };
     const point = (id: string, at: LonLat, color: RGB) => {
       const collection: FeatureCollection = { type: 'FeatureCollection',
-        features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: at } }] };
+        features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...at] } }] };
       this.map.loadCollection(id, { collection, sourceCrs: 'EPSG:4326', type: 'points' });
       this.map.updateRenderInfo(id, { renderInfo: { color: opaque(color), opacity: 1, pointSize: 7, sizeUnits: 'pixels',
         strokeColor: { r: 255, g: 255, b: 255, alpha: 1 }, pointStrokeWidth: 2 } });
