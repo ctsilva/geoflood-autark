@@ -13,27 +13,28 @@ raised parks and the red line its wall and tie-ins.*
 
 ## Running
 
+Needs a browser with WebGPU (recent Chrome or Edge). Autark is linked from a sibling checkout (`../autark`), because
+what the viewer uses (the COG reader, GPU raster coloring, raster Identify, `setRasterColorStyle`, and `autk-plot`'s
+linked hover) is not all in the published `5.0.0-rc.3`. Build that commit first, then the app:
+
+    git clone https://github.com/ctsilva/autark.git ../autark
+    (cd ../autark && git checkout 4bfd0b3b && npm install && make build)   # feat/set-raster-color-style
     npm install
     brew install gdal        # once: the GDAL library that the Python bindings compile against
     npm run prepare-data     # once: elevation, buildings, model runs, COGs and the catalog (about an hour)
     npm run dev              # http://localhost:5173
 
+These steps were checked from fresh clones of both repositories. Switch `package.json` to the published version once a
+release has these APIs.
+
 Verification:
 
-    npm test                 # catalog lookup, URL state, color styles and the human-depth figure, in Node
+    npm test                 # catalog lookup, URL state, color styles, the human-depth figure, and both flood solvers
     npm run build            # TypeScript check and production bundle
     node scripts/screenshot.mjs "http://127.0.0.1:5173/#layer=vulnerability" shot.png   # headless Chrome with WebGPU
 
-The page exposes `window.geoflood.inspectLonLat(lon, lat)` for scripted checks of the point card.
-
-Needs a browser with WebGPU (recent Chrome or Edge). Autark is linked from a sibling checkout (`../autark`): the COG
-reader, GPU raster coloring, raster Identify and `setRasterColorStyle` (recoloring loaded tiles without reading them
-again) used here are not in the published `5.0.0-rc.3`. Check out the branch that has them all and build it first:
-
-    git clone -b feat/set-raster-color-style https://github.com/ctsilva/autark.git ../autark
-    (cd ../autark && npm install && make build)
-
-Switch `package.json` to the published version once a release has them.
+The page exposes `window.geoflood.inspectLonLat(lon, lat)` for scripted checks of the point card. The solver test needs
+a C compiler, and runs the Julia solver too when `julia` is installed.
 
 ## What it does
 
@@ -262,7 +263,8 @@ the north, no header) and the time series are text files.
 
 Raw float32 grids of the same size: `<out>.hmax` (maximum depth, m), `<out>.vmax` (maximum speed where the water is at
 least 10 cm deep, m/s), `<out>.tmax` (time of the maximum depth, s) and, with `frame_every`, `<out>.frames` (the depth
-grids one after another). `prepare.py` turns them into the viewer's COGs: depth, velocity and the vulnerability class
+grids one after another, the first at `t0`, before any step). The maxima start from the initial water, so a cell that
+starts wet and drains peaks at time zero. `prepare.py` turns them into the viewer's COGs: depth, velocity and the vulnerability class
 for each scenario, and the frames as bands of a second COG.
 
 ### Running it
