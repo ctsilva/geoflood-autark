@@ -53,6 +53,16 @@
         </div>
       </div>
 
+      <div class="card" id="risk-card" hidden>
+        <h2>Buildings at risk</h2>
+        <p class="hint">Buildings by the worst flood class at their walls. Click a bar, or drag across bars, to light
+          those buildings up on the map; point at a building to see its bar. In the split view, both charts count the
+          buildings flooded on either side, and Dry is those that side keeps dry.</p>
+        <div id="risk-plots"></div>
+        <div class="actions"><span class="hint" id="risk-selected"></span>
+          <button type="button" class="link" id="clear-risk" hidden>Clear</button></div>
+      </div>
+
       <div class="card" id="route-card" hidden>
         <h2>Flood-aware route</h2>
         <p class="hint" id="route-hint"></p>

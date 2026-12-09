@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@urban-toolkit/autk-core": "file:../autark/autk-core",
-    "@urban-toolkit/autk-map": "file:../autark/autk-map"
+    "@urban-toolkit/autk-map": "file:../autark/autk-map",
+    "@urban-toolkit/autk-plot": "file:../autark/autk-plot"
   },
   "devDependencies": {
     "@types/geojson": "^7946.0.16",

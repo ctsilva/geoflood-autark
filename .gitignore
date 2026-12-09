@@ -8,3 +8,4 @@ public/data/buildings.geojson
 __pycache__
 .venv
 public/data/routing/
+public/data/exposure/

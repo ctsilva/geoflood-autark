@@ -41,6 +41,8 @@ export interface Scenario {
   frames?: Frames;
   /** Optional flood along each street of the region's street graph, for routing (see src/routing.ts). */
   routing?: string;
+  /** Optional worst flood at each building of the region's buildings file (see src/risk-card.ts). */
+  exposure?: string;
 }
 
 export interface Location { label: string; center: [number, number]; zoom: number }

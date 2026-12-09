@@ -48,6 +48,7 @@ Switch `package.json` to the published version once a release has them.
 | Animated flood evolution | Depth frames as bands of one COG, read six at a time; within those six the player only changes the band the GPU reads |
 | Location drop-down | Fly-to views from the catalog, plus saved views, Back and Forward, and the paper's figures as views |
 | Flood-aware routing (the site's hidden `/routes` page; the paper's outlook for emergency routing) | Routes on OSM's drivable streets around the flood of the scenario on screen, next to the shortest dry-weather route, one per pane in the split view |
+| Not in GeoFlood Studio | Buildings at risk: an `autk-plot` bar chart of buildings by vulnerability class, linked both ways with the 3D buildings |
 
 ### Flood rasters without a tile server
 
@@ -67,9 +68,10 @@ that in the browser, and the GPU colors the raw values. What follows from it:
 
 ### What Autark does, and what is left to write
 
-The viewer is about 1,700 lines of TypeScript with no framework and no dependency besides `autk-map` and `autk-core`,
-because the hard parts are Autark's. Every Autark call is in one file, `src/pane.ts` (about 300 lines); the rest of
-the app works with scenarios, longitudes and latitudes, never with layers or pixels.
+The viewer is about 1,900 lines of TypeScript with no framework and no dependency besides Autark (`autk-map`,
+`autk-plot` and `autk-core`), because the hard parts are Autark's. Every map call is in one file, `src/pane.ts` (about
+350 lines), and the one chart is in `src/risk-card.ts`; the rest of the app works with scenarios, longitudes and
+latitudes, never with layers or pixels.
 
 | Autark | Calls here |
 | --- | --- |
@@ -80,8 +82,10 @@ the app works with scenarios, longitudes and latitudes, never with layers or pix
 | Coloring raster bands on the GPU, and recoloring loaded tiles | the `colorStyle` of `loadTiles`, `setRasterColorStyle` |
 | Reading raster values at a screen position | `identifyRasterTile` |
 | Camera, picking and view events | `getView`, `setView`, `flyTo`, `screenToLonLat`, `lonLatToScreen`, `MapRuntimeEvent` |
+| Highlighting features from elsewhere, hover picking and tooltips | `setSelection`, `style.setHighlightColor`, `setTooltip`, `MapEvent.HOVER` |
+| A chart of the same features, with linked selection and hover (`autk-plot`) | `new AutkPlot` (a `binning-1d` count bar chart), `setSelection`, `setHover`, `PlotEvent.CLICK` and `BRUSH_X` |
 
-That is about twenty calls. What remains in this repo is the application: the scenario catalog and the controls that
+That is about thirty calls. What remains in this repo is the application: the scenario catalog and the controls that
 choose from it, keeping two maps' cameras together, swapping flood layers without a blank frame, stepping the
 animation, the point card and its human-depth figure, and the view in the URL. Where the viewer needed something Autark
 lacked, it was added to Autark rather than worked around here: `setRasterColorStyle`, for instance, is what lets a layer
@@ -146,6 +150,27 @@ deep.
 *Bellevue Hospital (top) to Grand St at the FDR Drive (red point) in Sandy with 2050 sea level. The green route keeps
 to the avenues inland; the grey shortest route, under the dark blue water along the FDR, is 3.0 km in V4 water.*
 
+### Buildings at risk
+
+The Buildings at risk card counts the buildings by the worst vulnerability class of the water at their walls, as an
+`autk-plot` bar chart linked with the maps' 3D buildings. Click a bar, or drag across bars, and those buildings turn
+orange on the maps; point at a building and its bar turns orange, with its class and depth in a tooltip. The
+highlighted buildings stay highlighted when the scenario changes, to follow the same buildings from one to the next.
+In the split view each side has its chart, over the buildings flooded on either side, so the left chart's V4 bar can be
+selected and the right chart shows which classes the same buildings fall in with ESCR (in Sandy with 2050 sea level,
+447 of the 1,779 stay dry and all but one of the rest stay V4). The chart's features are the buildings themselves, in the order the maps draw them,
+so a selection passes between the chart and the maps as it is.
+
+`prepare.py` rasterizes each footprint onto the model grid and, for each scenario, keeps the maximum depth and the
+worst class of the cells it touches and of their neighbours: the model raises building cells, so the water is beside
+them. In Sandy with 2050 sea level, 3,359 of the 26,858 buildings get wet, 1,779 of them in V4 water; with ESCR, 2,591
+and 1,331.
+
+![Split view over the East Village and the Lower East Side in Sandy with 2050 sea level, without ESCR (left) and with it (right). The 1,779 buildings in V4 water on the left are selected in the left chart and drawn in orange on both maps; the right chart shows where they fall with ESCR, 447 of them dry](docs/images/buildings-at-risk.jpg)
+
+*The V4 bar of the left chart (Sandy, 2050 sea level) is selected: its 1,779 buildings turn orange on both maps, and
+the right chart (with ESCR) shows that 447 of them stay dry (the blue part of its Dry bar) and the rest are still V4.*
+
 ## Data
 
 GeoFlood Studio's HEC-RAS outputs are not public, so `scripts/prepare.py` makes illustrative scenarios from open data
@@ -194,7 +219,8 @@ and ARR does not. `--vulnerability arr` gives the earlier classes, from the ARR 
 (V1 as above; V2 D ≤ 0.5 m, V ≤ 2 m/s, D·V ≤ 0.6 m²/s; V3 D ≤ 1.2 m, same V and D·V; V4 otherwise); they match 49 of
 the 63 points.
 
-Generated files are not in git: `data-raw/` (downloads and model runs) and `public/data/*.tif`, `buildings.geojson`, `routing/`.
+Generated files are not in git: `data-raw/` (downloads and model runs) and `public/data/*.tif`, `buildings.geojson`,
+`routing/`, `exposure/` (one file per scenario: each building's class and depth, one byte each).
 `scenarios.json`, `escr.geojson` and `escr-wall.geojson` (the wall and its tie-ins, drawn in red) are.
 
 ## The flood simulator
@@ -306,10 +332,11 @@ locations and scenarios.
 | File | Role |
 | --- | --- |
 | `main.ts` | Startup, the scenario controls, the split view, the animation, the summary, and views in the URL |
-| `src/pane.ts` | One map: imagery, terrain, buildings, the protection outline, a scenario's COGs with their GPU color styles, the route and the inspected point. The only module that calls Autark |
+| `src/pane.ts` | One map: imagery, terrain, buildings and their highlights, the protection outline, a scenario's COGs with their GPU color styles, the route and the inspected point. The only module that calls Autark |
 | `src/catalog.ts` | Catalog types, the variables and their bands, and how a choice of driver, sea level and protection finds its scenario |
 | `src/point-card.ts` | The point information card: values at a clicked point in each pane, the human-depth figure or a flat overview map |
 | `src/route-card.ts` | The routing card: picking the ends, loading the street data, drawing the routes and their tables |
+| `src/risk-card.ts` | The buildings-at-risk card: an `autk-plot` bar chart per pane, linked with the maps' buildings |
 | `src/page.ts` | DOM helpers, and the `App` interface through which the cards reach the panes and the URL |
 | `src/frames.ts` | Which bands of the frames COG are read together |
 | `src/styles.ts` | Color stops and legends for depth, velocity and the vulnerability classes |
@@ -317,7 +344,7 @@ locations and scenarios.
 | `src/routing.ts` | Flood-aware routing: the street graph, edge costs, Dijkstra and route summaries |
 | `src/state.ts` | What the page remembers, and the view (camera included) as a URL hash |
 | `src/views.ts` | Views saved in the browser |
-| `scripts/prepare.py` | Downloads, model grid, runs, COGs, the street graph and its flood per scenario, and `scenarios.json` |
+| `scripts/prepare.py` | Downloads, model grid, runs, COGs, the street graph and its flood per scenario, each building's flood per scenario, and `scenarios.json` |
 | `scripts/flood-sim.jl` | The local-inertial flood model, in Julia (multithreaded) |
 | `scripts/flood-sim.c` | The same model in C |
 | `tests/` | Node tests of the modules above |

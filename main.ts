@@ -10,6 +10,7 @@
 //   src/styles.ts      colors and legends of the variables
 //   src/point-card.ts  the values at a clicked point; src/human.ts draws them against an adult and a child
 //   src/route-card.ts  flood-aware routing; src/routing.ts is the graph search
+//   src/risk-card.ts   buildings at risk: an autk-plot bar chart linked to the maps' buildings
 //   src/views.ts       views saved in the browser
 //   src/frames.ts      how animation frames are read from their COG
 //   src/page.ts        DOM helpers and the App interface the cards use
@@ -21,6 +22,7 @@ import type { App } from './src/page';
 import { Pane, regionView } from './src/pane';
 import type { Mode } from './src/pane';
 import { PointCard } from './src/point-card';
+import { RiskCard } from './src/risk-card';
 import { RouteCard } from './src/route-card';
 import { S, choice, encodeHash, readHash, toggleLayer, writeHash } from './src/state';
 import type { Camera, Side } from './src/state';
@@ -36,6 +38,7 @@ let left: Pane;
 let right: Pane | null = null;
 let points: PointCard;
 let routes: RouteCard;
+let risk: RiskCard;
 /** While the animation plays, the token of its loop; stopAnimation clears it and the loop ends. */
 let playing: symbol | null = null;
 /** False until the first view is shown: the start replaces the history entry instead of adding one. */
@@ -147,6 +150,7 @@ async function update() {
   }
   void points.refresh();
   void routes.refresh();
+  void risk.refresh();
 }
 
 // ---------- scenario controls ----------
@@ -406,6 +410,7 @@ async function main() {
   left.onError(message => setStatus(message, true));
   points = new PointCard(app);
   routes = new RouteCard(app);
+  risk = new RiskCard(app);
   wirePane(left);
   wireControls(catalog);
   wireViews();

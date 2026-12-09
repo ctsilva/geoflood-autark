@@ -34,6 +34,7 @@
    "buildings": "buildings.geojson",
    "protection": "escr.geojson",
    "wall": "escr-wall.geojson",
+   "streets": "routing/streets.json",
    "locations": [
     {
      "label": "Battery Park",
@@ -162,13 +163,14 @@
        1.122
       ]
      },
+     "routing": "routing/nyc-coastal-current.bin",
+     "exposure": "exposure/nyc-coastal-current.bin",
      "frames": {
       "file": "nyc-coastal-current-frames.tif",
       "count": 49,
       "every": 600,
       "start": "2012-10-29T21:00Z"
-     },
-     "routing": "routing/nyc-coastal-current.bin"
+     }
     },
     {
      "id": "nyc-coastal-current-escr",
@@ -187,7 +189,8 @@
        0.992
       ]
      },
-     "routing": "routing/nyc-coastal-current-escr.bin"
+     "routing": "routing/nyc-coastal-current-escr.bin",
+     "exposure": "exposure/nyc-coastal-current-escr.bin"
     },
     {
      "id": "nyc-coastal-2050",
@@ -206,7 +209,8 @@
        3.079
       ]
      },
-     "routing": "routing/nyc-coastal-2050.bin"
+     "routing": "routing/nyc-coastal-2050.bin",
+     "exposure": "exposure/nyc-coastal-2050.bin"
     },
     {
      "id": "nyc-coastal-2050-escr",
@@ -225,7 +229,8 @@
        2.406
       ]
      },
-     "routing": "routing/nyc-coastal-2050-escr.bin"
+     "routing": "routing/nyc-coastal-2050-escr.bin",
+     "exposure": "exposure/nyc-coastal-2050-escr.bin"
     },
     {
      "id": "nyc-coastal-2080",
@@ -244,13 +249,14 @@
        4.47
       ]
      },
+     "routing": "routing/nyc-coastal-2080.bin",
+     "exposure": "exposure/nyc-coastal-2080.bin",
      "frames": {
       "file": "nyc-coastal-2080-frames.tif",
       "count": 49,
       "every": 600,
       "start": "2012-10-29T21:00Z"
-     },
-     "routing": "routing/nyc-coastal-2080.bin"
+     }
     },
     {
      "id": "nyc-coastal-2080-escr",
@@ -269,7 +275,8 @@
        3.4
       ]
      },
-     "routing": "routing/nyc-coastal-2080-escr.bin"
+     "routing": "routing/nyc-coastal-2080-escr.bin",
+     "exposure": "exposure/nyc-coastal-2080-escr.bin"
     },
     {
      "id": "nyc-coastal-2100",
@@ -288,7 +295,8 @@
        5.078
       ]
      },
-     "routing": "routing/nyc-coastal-2100.bin"
+     "routing": "routing/nyc-coastal-2100.bin",
+     "exposure": "exposure/nyc-coastal-2100.bin"
     },
     {
      "id": "nyc-coastal-2100-escr",
@@ -307,7 +315,8 @@
        4.878
       ]
      },
-     "routing": "routing/nyc-coastal-2100-escr.bin"
+     "routing": "routing/nyc-coastal-2100-escr.bin",
+     "exposure": "exposure/nyc-coastal-2100-escr.bin"
     },
     {
      "id": "nyc-pluvial-current",
@@ -326,13 +335,14 @@
        0.011
       ]
      },
+     "routing": "routing/nyc-pluvial-current.bin",
+     "exposure": "exposure/nyc-pluvial-current.bin",
      "frames": {
       "file": "nyc-pluvial-current-frames.tif",
       "count": 49,
       "every": 600,
       "start": null
-     },
-     "routing": "routing/nyc-pluvial-current.bin"
+     }
     },
     {
      "id": "nyc-compound-current",
@@ -351,7 +361,8 @@
        1.236
       ]
      },
-     "routing": "routing/nyc-compound-current.bin"
+     "routing": "routing/nyc-compound-current.bin",
+     "exposure": "exposure/nyc-compound-current.bin"
     },
     {
      "id": "nyc-compound-current-escr",
@@ -370,7 +381,8 @@
        1.141
       ]
      },
-     "routing": "routing/nyc-compound-current-escr.bin"
+     "routing": "routing/nyc-compound-current-escr.bin",
+     "exposure": "exposure/nyc-compound-current-escr.bin"
     },
     {
      "id": "nyc-compound-2050",
@@ -389,7 +401,8 @@
        3.171
       ]
      },
-     "routing": "routing/nyc-compound-2050.bin"
+     "routing": "routing/nyc-compound-2050.bin",
+     "exposure": "exposure/nyc-compound-2050.bin"
     },
     {
      "id": "nyc-compound-2050-escr",
@@ -408,7 +421,8 @@
        2.531
       ]
      },
-     "routing": "routing/nyc-compound-2050-escr.bin"
+     "routing": "routing/nyc-compound-2050-escr.bin",
+     "exposure": "exposure/nyc-compound-2050-escr.bin"
     },
     {
      "id": "nyc-compound-2080",
@@ -427,7 +441,8 @@
        4.553
       ]
      },
-     "routing": "routing/nyc-compound-2080.bin"
+     "routing": "routing/nyc-compound-2080.bin",
+     "exposure": "exposure/nyc-compound-2080.bin"
     },
     {
      "id": "nyc-compound-2080-escr",
@@ -446,7 +461,8 @@
        3.519
       ]
      },
-     "routing": "routing/nyc-compound-2080-escr.bin"
+     "routing": "routing/nyc-compound-2080-escr.bin",
+     "exposure": "exposure/nyc-compound-2080-escr.bin"
     },
     {
      "id": "nyc-compound-2100",
@@ -465,7 +481,8 @@
        5.161
       ]
      },
-     "routing": "routing/nyc-compound-2100.bin"
+     "routing": "routing/nyc-compound-2100.bin",
+     "exposure": "exposure/nyc-compound-2100.bin"
     },
     {
      "id": "nyc-compound-2100-escr",
@@ -484,10 +501,10 @@
        4.959
       ]
      },
-     "routing": "routing/nyc-compound-2100-escr.bin"
+     "routing": "routing/nyc-compound-2100-escr.bin",
+     "exposure": "exposure/nyc-compound-2100-escr.bin"
     }
-   ],
-   "streets": "routing/streets.json"
+   ]
   }
  ]
 }

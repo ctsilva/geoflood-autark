@@ -11,7 +11,8 @@ Steps (each is skipped when its output exists; --force redoes them):
    ESCR), pluvial (Ida-like rain on the grid with the 1.75 in/h drainage sink) and compound scenarios.
 5. Products: one COG per scenario with three bands (maximum depth, maximum velocity, vulnerability class), a COG of
    depth frames for the animated scenario, the street graph with each scenario's flood along every street segment
-   (for flood-aware routing in the viewer), and public/data/scenarios.json.
+   (for flood-aware routing in the viewer), each building's worst flood per scenario (for the buildings-at-risk
+   chart), and public/data/scenarios.json.
 
 The model is illustrative: it is not calibrated, and its results are not the GeoFlood Studio HEC-RAS outputs.
 """
@@ -402,6 +403,57 @@ def routing_products(name, graph, prefix, ny, nx, sea):
     return f'routing/{path.name}'
 
 
+# ---------- buildings at risk ----------
+# For each OSM building, the worst flood against it in each scenario: the maximum depth and the worst vulnerability
+# class over the model cells its footprint touches, and their four neighbours. The model raises the cells whose centers
+# fall inside a footprint, so water flows around buildings and those cells stay dry: this reads the water at the walls.
+#
+# Files, in public/data/exposure/:
+#   <scenario>.bin  two byte arrays of one value per feature of buildings.geojson, in its order, one after the other:
+#                   the class (0 dry, 1-4) and the depth in 2 cm steps (capped at 255, 5.1 m)
+EXPOSURE = OUT / 'exposure'
+
+
+def building_labels():
+    """The model grid with 1 + the index of a building whose footprint touches each cell (0 for none)."""
+    collection = json.loads((OUT / 'buildings.geojson').read_text())
+    for i, f in enumerate(collection['features']):
+        f['properties'] = {'bid': i + 1}
+    tmp = RAW / 'buildings-numbered.geojson'
+    tmp.write_text(json.dumps(collection))
+    ny, nx = grid_shape()
+    mem = gdal.GetDriverByName('MEM').Create('', nx, ny, 1, gdal.GDT_Int32)
+    mem.SetGeoTransform(geotransform())
+    mem.SetProjection(_srs(UTM).ExportToWkt())
+    # Where footprints share a cell, the last one drawn gets it; its neighbours still reach the others.
+    gdal.Rasterize(mem, str(tmp), attribute='bid', allTouched=True)
+    tmp.unlink()
+    return mem.GetRasterBand(1).ReadAsArray(), len(collection['features'])
+
+
+def building_exposure(name, labels, count, prefix, ny, nx, sea):
+    hmax = np.fromfile(f'{prefix}.hmax', np.float32).reshape(ny, nx)
+    vmax = np.fromfile(f'{prefix}.vmax', np.float32).reshape(ny, nx)
+    wet = (hmax >= FLOOD_MIN) & ~sea
+    depth = np.where(wet, hmax, 0).astype(np.float32)
+    cls = np.where(wet, vulnerability(hmax, vmax), 0).astype(np.uint8)
+    worst_depth, worst_cls = np.zeros(count, np.float32), np.zeros(count, np.uint8)
+    # Each building reads its own cells and the cells beside them: the labels shifted by one cell each way.
+    for dy, dx in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+        shifted = np.zeros_like(labels)
+        shifted[max(dy, 0):ny + min(dy, 0), max(dx, 0):nx + min(dx, 0)] = labels[max(-dy, 0):ny - max(dy, 0), max(-dx, 0):nx - max(dx, 0)]
+        cells = shifted > 0
+        ids = shifted[cells] - 1
+        np.maximum.at(worst_depth, ids, depth[cells])
+        np.maximum.at(worst_cls, ids, cls[cells])
+    EXPOSURE.mkdir(exist_ok=True)
+    path = EXPOSURE / f'{name}.bin'
+    np.concatenate([worst_cls, np.minimum(255, np.round(worst_depth / 0.02)).astype(np.uint8)]).tofile(path)
+    log(f'{name}: {int((worst_cls > 0).sum())} of {count} buildings flooded, by class',
+        [int((worst_cls == c).sum()) for c in (1, 2, 3, 4)])
+    return f'exposure/{path.name}'
+
+
 def model_grids():
     ds = gdal.Open(str(RAW / 'dem5.tif'))
     band = ds.GetRasterBand(1)
@@ -711,10 +763,12 @@ def main():
                                                s.get('sink', 0.0), s['frames'], buildings), chosen))
     graph = street_graph()
     write_street_graph(graph)
+    labels, building_count = building_labels()
     for s, prefix in zip(chosen, prefixes):
         file, stats = products(s['id'], prefix, ny, nx, sea)
         entry = {'id': s['id'], 'driver': s['driver'], 'slr': s['slr'], 'escr': s['escr'], 'file': file, 'stats': stats,
-                 'routing': routing_products(s['id'], graph, prefix, ny, nx, sea)}
+                 'routing': routing_products(s['id'], graph, prefix, ny, nx, sea),
+                 'exposure': building_exposure(s['id'], labels, building_count, prefix, ny, nx, sea)}
         if s['frames']:
             frames, count = frame_products(s['id'], prefix, ny, nx, sea)
             entry['frames'] = {'file': frames, 'count': count, 'every': FRAME_EVERY, 'start': '2012-10-29T21:00Z'

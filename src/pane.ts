@@ -13,8 +13,10 @@
 //   setRasterColorStyle                                 recolor a layer (another variable, the next animation frame)
 //   identifyRasterTile, screenToLonLat, lonLatToScreen  the values under a point
 //   setGeometryHighlight                                the marker of the inspected point
+//   style.setHighlightColor, setSelection, setTooltip,
+//   events.on(HOVER)                                    buildings linked to the buildings-at-risk chart
 //   flyTo, events.on(VIEW_CHANGE | POINTER_CLICK)       camera and interaction
-import { AutkMap, MapRuntimeEvent, TERRAIN_TILE_SOURCES, TILE_SOURCES, createCogTileSource } from '@urban-toolkit/autk-map';
+import { AutkMap, MapEvent, MapRuntimeEvent, TERRAIN_TILE_SOURCES, TILE_SOURCES, createCogTileSource } from '@urban-toolkit/autk-map';
 import type { CustomTileSource, MapView } from '@urban-toolkit/autk-map';
 import type { FeatureCollection, Geometry } from 'geojson';
 import { BAND } from './catalog';
@@ -31,6 +33,7 @@ const SWAP_WAIT_MS = 2500;
 /** Flood tiles kept in memory per layer. */
 const FLOOD_CACHE_BYTES = 128 * 2 ** 20;
 const BASEMAP = TILE_SOURCES.esriWorldImagery;
+const HIGHLIGHT = '#f97316';
 const TERRAIN = TERRAIN_TILE_SOURCES.awsTerrarium;
 
 const GREEN: RGB = { r: 22, g: 163, b: 74 };
@@ -84,6 +87,8 @@ export class Pane {
     this.region = region;
     this.mode = mode;
     this.map.setView(view ?? regionView(region, mode));
+    // Highlighted buildings in orange, apart from the blues of the flood.
+    this.map.style.setHighlightColor(HIGHLIGHT);
     this.map.loadTiles(LAYER.basemap, { source: BASEMAP });
     if (mode === '3d') this.map.loadTerrain({ source: TERRAIN });
     if (region.buildings) {
@@ -185,6 +190,25 @@ export class Pane {
     if (route) line(LAYER.route, route, GREEN, 6);
     if (start) point(LAYER.start, start, GREEN);
     if (end) point(LAYER.end, end, RED);
+  }
+
+  // ---------- buildings ----------
+
+  /** Highlight buildings, by their index in the region's buildings file; [] clears. */
+  selectBuildings(ids: number[]) {
+    this.map.setSelection(LAYER.buildings, ids);
+  }
+
+  /**
+   * Follow the building under the pointer: `listener` gets its index, or null when the pointer leaves the buildings,
+   * and `describe` gives the text of its tooltip.
+   */
+  onBuildingHover(listener: (id: number | null) => void, describe: (id: number) => string | null) {
+    this.map.updateRenderInfo(LAYER.buildings, { isHover: true });
+    this.map.setTooltip(LAYER.buildings, describe);
+    this.map.events.on(MapEvent.HOVER, ({ layerId, selection, source }) => {
+      if (layerId === LAYER.buildings && source !== 'api') listener(selection[0] ?? null);
+    });
   }
 
   // ---------- camera and events ----------
