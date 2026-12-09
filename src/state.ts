@@ -11,7 +11,7 @@ import { DEFAULT_WEIGHTS } from './routing';
 import type { Weights } from './routing';
 
 export type Side = 'left' | 'right';
-type LonLat = [number, number];
+export type LonLat = [number, number];
 
 /** The page's state. Everything in it except the region object and inspectMode is in the URL hash. */
 export const S = {

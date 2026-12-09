@@ -10,6 +10,7 @@
 //   src/styles.ts      colors and legends of the variables
 //   src/point-card.ts  the values at a clicked point; src/human.ts draws them against an adult and a child
 //   src/route-card.ts  flood-aware routing; src/routing.ts is the graph search
+//   src/depth-chart.ts depth over time at the inspected point: an autk-plot line chart that steps the animation
 //   src/risk-card.ts   buildings at risk: an autk-plot bar chart linked to the maps' buildings
 //   src/views.ts       views saved in the browser
 //   src/frames.ts      how animation frames are read from their COG
@@ -56,6 +57,7 @@ const app: App = {
   panes: () => right ? [['left', left], ['right', right]] : [['left', left]],
   scenario: side => findScenario(S.region!, choice(side)),
   display: side => display(app.scenario(side), S.layers, S.frame),
+  goToFrame: frame => void goToFrame(frame),
   commit: (push = false) => {
     writeHash(push);
     shownHash = location.hash;
@@ -249,6 +251,14 @@ async function showFrame(frame: number) {
   // A side without frames keeps its maxima, already on screen.
   await Promise.all(app.panes().map(([side, pane]) => app.display(side).frame !== null ? pane.show(app.display(side)) : undefined));
   void points.refresh();
+}
+
+/** Show one frame, paused: from the depth chart. Outside the animation view this opens it. */
+async function goToFrame(frame: number) {
+  stopAnimation(false);
+  if (S.frame === null) { S.frame = frame; await update(); } else await showFrame(frame);
+  renderFrameLabel();
+  app.commit();
 }
 
 /** Step through the frames in a loop, each shown for at least FRAME_MS and only once its tiles are in. */

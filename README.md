@@ -50,6 +50,7 @@ a C compiler, and runs the Julia solver too when `julia` is installed.
 | Location drop-down | Fly-to views from the catalog, plus saved views, Back and Forward, and the paper's figures as views |
 | Flood-aware routing (the site's hidden `/routes` page; the paper's outlook for emergency routing) | Routes on OSM's drivable streets around the flood of the scenario on screen, next to the shortest dry-weather route, one per pane in the split view |
 | Not in GeoFlood Studio | Buildings at risk: an `autk-plot` bar chart of buildings by vulnerability class, linked both ways with the 3D buildings |
+| Not in GeoFlood Studio | Depth over time at the inspected point: an `autk-plot` line chart of every animation frame that steps the animation when clicked |
 
 ### Flood rasters without a tile server
 
@@ -85,6 +86,7 @@ latitudes, never with layers or pixels.
 | Camera, picking and view events | `getView`, `setView`, `flyTo`, `screenToLonLat`, `lonLatToScreen`, `MapRuntimeEvent` |
 | Highlighting features from elsewhere, hover picking and tooltips | `setSelection`, `style.setHighlightColor`, `setTooltip`, `MapEvent.HOVER` |
 | A chart of the same features, with linked selection and hover (`autk-plot`) | `new AutkPlot` (a `binning-1d` count bar chart), `setSelection`, `setHover`, `PlotEvent.CLICK` and `BRUSH_X` |
+| A time series read from a COG at one pixel, without a map, and charted (`autk-plot`) | the COG source's `identify`, `new AutkPlot` (a `reduce-series` line chart), `setAnnotations`, `PlotEvent.CLICK` |
 
 That is about thirty calls. What remains in this repo is the application: the scenario catalog and the controls that
 choose from it, keeping two maps' cameras together, swapping flood layers without a blank frame, stepping the
@@ -127,7 +129,9 @@ because their locations cannot be read from the images. The figure views are lis
 
 **Point information.** Clicking the map reads the maximum depth, maximum velocity and vulnerability class at that point
 (for both scenarios in the split view) and draws the depth against an adult and a child. The other overlay is a flat
-map of the whole region with the point circled.
+map of the whole region with the point circled. For an animated scenario, a line chart (`autk-plot`) shows the depth
+there in every frame, read from the frames COG at that one pixel by range requests (one line per animated side in the
+split view); clicking it shows that frame on the maps, and a vertical line follows the frame on screen.
 <br clear="right">
 
 **Flood-aware routing.** Pick a start and an end on the map. The green route avoids the streets the scenario floods;
@@ -339,6 +343,7 @@ locations and scenarios.
 | `src/point-card.ts` | The point information card: values at a clicked point in each pane, the human-depth figure or a flat overview map |
 | `src/route-card.ts` | The routing card: picking the ends, loading the street data, drawing the routes and their tables |
 | `src/risk-card.ts` | The buildings-at-risk card: an `autk-plot` bar chart per pane, linked with the maps' buildings |
+| `src/depth-chart.ts` | Depth over time at the inspected point: an `autk-plot` line chart that shows the clicked frame |
 | `src/page.ts` | DOM helpers, and the `App` interface through which the cards reach the panes and the URL |
 | `src/frames.ts` | Which bands of the frames COG are read together |
 | `src/styles.ts` | Color stops and legends for depth, velocity and the vulnerability classes |

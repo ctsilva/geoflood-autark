@@ -12,6 +12,7 @@
 //   createCogTileSource, loadTiles({ colorStyle })      a flood COG read by HTTP range requests and colored on the GPU
 //   setRasterColorStyle                                 recolor a layer (another variable, the next animation frame)
 //   identifyRasterTile, screenToLonLat, lonLatToScreen  the values under a point
+//   the COG source's identify                           a point's depth in every animation frame, without a map
 //   setGeometryHighlight                                the marker of the inspected point
 //   style.setHighlightColor, setSelection, setTooltip,
 //   events.on(HOVER)                                    buildings linked to the buildings-at-risk chart
@@ -23,9 +24,9 @@ import { BAND } from './catalog';
 import type { Display, Region, Scenario, Variable } from './catalog';
 import { ALPHA, OVER_ALPHA, colorStyle } from './styles';
 import { frameChunk } from './frames';
+import type { LonLat } from './state';
 
 export type Mode = '3d' | '2d';
-type LonLat = [number, number];
 type RGB = { r: number; g: number; b: number };
 
 /** How long a new flood layer may take to load before the layer it replaces is removed anyway. */
@@ -323,6 +324,17 @@ function cogSource(file: string, bands?: number[]): Promise<CustomTileSource> {
     sources.set(key, source);
   }
   return source;
+}
+
+/**
+ * The depth at a point in every frame of a scenario's animation (0 where dry), read from its frames COG by range
+ * requests at full resolution, without a map; null outside the data or for a scenario without frames.
+ */
+export async function depthSeries(scenario: Scenario, [lon, lat]: LonLat): Promise<number[] | null> {
+  if (!scenario.frames) return null;
+  const source = await cogSource(scenario.frames.file);
+  const values = await source.identify?.(lon, lat, new AbortController().signal);
+  return values ? values.map(v => v ?? 0) : null;
 }
 
 function sourceKey(file: string, bands?: number[]) {

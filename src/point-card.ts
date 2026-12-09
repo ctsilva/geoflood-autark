@@ -2,14 +2,14 @@
 // values and draws them against an adult and a child, or shows the point on a flat map of the whole region.
 import { label } from './catalog';
 import { humanDepthSvg } from './human';
+import { DepthChart } from './depth-chart';
 import { Overview } from './pane';
 import { $, buttonGroup } from './page';
 import type { App } from './page';
 import { S } from './state';
-import type { Side } from './state';
+import type { LonLat, Side } from './state';
 import { CLASSES } from './styles';
 
-type LonLat = [number, number];
 
 const fmt = (v: number | null | undefined, unit: string) =>
   v === null || v === undefined || !Number.isFinite(v) ? 'dry' : `${v.toFixed(2)} ${unit}`;
@@ -17,8 +17,10 @@ const fmt = (v: number | null | undefined, unit: string) =>
 export class PointCard {
   private readonly overview = new Overview($<HTMLCanvasElement>('#overview'));
   private readonly renderMode: () => void;
+  private readonly depth: DepthChart;
 
   constructor(private readonly app: App) {
+    this.depth = new DepthChart($('#depth-chart'), frame => app.goToFrame(frame));
     this.renderMode = buttonGroup($('#inspect-mode'), [['human', 'Human depth'], ['map', '2D map']], id => S.inspectMode === id, id => {
       S.inspectMode = id as typeof S.inspectMode;
       this.renderMode();
@@ -59,6 +61,10 @@ export class PointCard {
       values.map((v, i) => side(i) + rows(v, panes[i][0])).join('');
     $('#inspect-hint').hidden = true;
     $('#inspect-body').hidden = false;
+    // Depth over time, when the left scenario is animated (the animation follows the left side).
+    if (this.app.scenario('left').frames) {
+      void this.depth.show(point, panes.map(([side]) => [side, this.app.scenario(side)]), S.frame);
+    } else this.depth.hide();
 
     // The figure and the overview show the left side (the overview its top layer only: stacked colors would not
     // read at that size).
@@ -73,5 +79,6 @@ export class PointCard {
     for (const [, pane] of this.app.panes()) pane.markPoint(null);
     $('#inspect-hint').hidden = false;
     $('#inspect-body').hidden = true;
+    this.depth.hide();
   }
 }

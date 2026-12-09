@@ -12,6 +12,8 @@ export interface App {
   scenario(side: Side): Scenario;
   /** What the map on one side shows: the scenario's maxima, or a frame of its animation. */
   display(side: Side): Display;
+  /** Show one frame of the animation on the maps, starting the animation view if needed (it stays paused). */
+  goToFrame(frame: number): void;
   /** Write the state to the URL; `push` adds a history entry, so Back returns to the previous state. */
   commit(push?: boolean): void;
 }

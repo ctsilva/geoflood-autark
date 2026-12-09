@@ -8,8 +8,8 @@ import type { Pane } from './pane';
 import { DEFAULT_WEIGHTS, edgeCosts, isolated, nearestNode, parseFlood, parseGraph, routeLine, shortestPath, summarize } from './routing';
 import type { RouteSummary, StreetFlood, StreetGraph } from './routing';
 import { S } from './state';
+import type { LonLat } from './state';
 
-type LonLat = [number, number];
 type End = 'from' | 'to';
 
 /** Farthest a picked point may be from a street. */
