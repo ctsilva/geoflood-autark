@@ -6,6 +6,7 @@
 import { AutkPlot, PlotEvent } from '@urban-toolkit/autk-plot';
 import type { FeatureCollection, Point } from 'geojson';
 import type { Scenario } from './catalog';
+import { Latest } from './latest';
 import { $ } from './page';
 import { depthSeries } from './pane';
 import type { LonLat, Side } from './state';
@@ -19,7 +20,8 @@ export class DepthChart {
   private drawnKey = '';
   /** Per feature of the chart, the frame it is. */
   private frameOf: number[] = [];
-  private request = 0;
+  /** A newer point, or hiding the chart, makes a read still in progress obsolete. */
+  private readonly reading = new Latest();
 
   /** `goToFrame` shows a frame on the maps (the animation's slider does the same). */
   constructor(private readonly host: HTMLElement, private readonly goToFrame: (frame: number) => void) {}
@@ -32,9 +34,9 @@ export class DepthChart {
     const animated = sides.filter(([, s]) => s.frames);
     const key = JSON.stringify([point, animated.map(([side, s]) => [side, s.id])]);
     if (key !== this.drawnKey) {
-      const mine = ++this.request;
+      const current = this.reading.start();
       const depths = await Promise.all(animated.map(([, s]) => depthSeries(s, point).catch(() => null)));
-      if (mine !== this.request) return;
+      if (!current()) return;
       const lines = animated.flatMap(([side, scenario], i) => depths[i] ? [{ side, scenario, depth: depths[i]! }] : []);
       this.draw(lines);
       this.drawnKey = key;
@@ -48,6 +50,7 @@ export class DepthChart {
   }
 
   hide() {
+    this.reading.cancel();
     this.plot?.destroy();
     this.plot = null;
     this.drawnKey = '';

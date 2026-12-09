@@ -18,6 +18,7 @@
 import type { MapView } from '@urban-toolkit/autk-map';
 import { DRIVER_LABELS, VARIABLES, VARIABLE_LABELS, display, findScenario, label, loadCatalog, options, slrLabel } from './src/catalog';
 import type { Catalog, Driver, Variable } from './src/catalog';
+import { Opening } from './src/latest';
 import { $, buttonGroup, errorText, setStatus } from './src/page';
 import type { App } from './src/page';
 import { Pane, regionView } from './src/pane';
@@ -45,9 +46,8 @@ let playing: symbol | null = null;
 /** False until the first view is shown: the start replaces the history entry instead of adding one. */
 let started = false;
 let cameraTimer: number | undefined;
-/** The right pane while its map starts, and a count that closeRight() bumps so a pane it no longer wants is dropped. */
-let opening: Promise<Pane | null> | null = null;
-let rightRequest = 0;
+/** The right pane's map, which takes a while to start and may be closed meanwhile. */
+const rightMap = new Opening<Pane>(pane => pane.destroy());
 /** The hash of the state on screen: a hash that equals it (because the app wrote it) is not applied again. */
 let shownHash = '';
 let renderLayers = () => {};
@@ -97,30 +97,27 @@ function wirePane(pane: Pane) {
  * Resolves to null when the split view was closed while the map was starting: that map is dropped.
  */
 function openRight(): Promise<Pane | null> {
-  if (right) return Promise.resolve(right);
-  if (!opening) {
-    const request = rightRequest;
-    $('#pane-right').hidden = false;
+  $('#pane-right').hidden = false;
+  return rightMap.open(async () => {
     const pane = new Pane($<HTMLCanvasElement>('#pane-right canvas'));
-    opening = pane.init(S.region!, S.mode, left.getView() ?? undefined).then(() => {
-      opening = null;
-      if (request !== rightRequest) { pane.destroy(); return null; }
-      right = pane;
-      pane.onUserView(v => { left.setView(v); cameraMoved(v); });
-      wirePane(pane);
-      return pane;
-    });
-  }
-  return opening;
+    try {
+      await pane.init(S.region!, S.mode, left.getView() ?? undefined);
+    } catch (e) {
+      pane.destroy();
+      throw e;
+    }
+    return pane;
+  }, pane => {
+    right = pane;
+    pane.onUserView(v => { left.setView(v); cameraMoved(v); });
+    wirePane(pane);
+  });
 }
 
 function closeRight() {
-  rightRequest++;   // a pane still starting is dropped when it is ready
-  opening = null;
-  $('#pane-right').hidden = true; // the left canvas grows, and autk-map redraws it at the new size
-  if (!right) return;
-  right.destroy();
+  rightMap.close();   // a map still starting is dropped when it is ready
   right = null;
+  $('#pane-right').hidden = true; // the left canvas grows, and autk-map redraws it at the new size
 }
 
 function setMode(mode: Mode) {
