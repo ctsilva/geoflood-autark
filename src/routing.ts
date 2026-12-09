@@ -101,31 +101,38 @@ export function nearestNode(graph: StreetGraph, lon: number, lat: number): { nod
 /** The cheapest route from `from` to `to`, or null when every way is closed. */
 export function shortestPath(graph: StreetGraph, costs: Float64Array, from: number, to: number): Route | null {
   const n = graph.lon.length;
-  const dist = new Float64Array(n).fill(Infinity);
-  const via = new Int32Array(n).fill(-1);
+  /** The cheapest known cost from `from` to each vertex, and the edge that last improved it. */
+  const bestCost = new Float64Array(n).fill(Infinity);
+  const viaEdge = new Int32Array(n).fill(-1);
   const heap = new MinHeap();
-  dist[from] = 0;
+  bestCost[from] = 0;
   heap.push(0, from);
   while (heap.size) {
-    const [d, i] = heap.pop();
-    if (d > dist[i]) continue;
-    if (i === to) break;
-    for (let k = graph.adjStart[i]; k < graph.adjStart[i + 1]; k++) {
-      const e = graph.adjEdge[k], c = costs[e];
-      if (c === Infinity) continue;
-      const j = graph.u[e] === i ? graph.v[e] : graph.u[e], nd = d + c;
-      if (nd < dist[j]) { dist[j] = nd; via[j] = e; heap.push(nd, j); }
+    const [currentCost, vertex] = heap.pop();
+    if (currentCost > bestCost[vertex]) continue;   // a stale entry: the vertex was reached more cheaply since
+    if (vertex === to) break;
+    for (let k = graph.adjStart[vertex]; k < graph.adjStart[vertex + 1]; k++) {
+      const edge = graph.adjEdge[k];
+      const edgeCost = costs[edge];
+      if (edgeCost === Infinity) continue;   // a closed street
+      const neighbor = graph.u[edge] === vertex ? graph.v[edge] : graph.u[edge];
+      const candidateCost = currentCost + edgeCost;
+      if (candidateCost < bestCost[neighbor]) {
+        bestCost[neighbor] = candidateCost;
+        viaEdge[neighbor] = edge;
+        heap.push(candidateCost, neighbor);
+      }
     }
   }
-  if (dist[to] === Infinity) return null;
+  if (bestCost[to] === Infinity) return null;
   const edges: number[] = [], nodes = [to];
   for (let i = to; i !== from;) {
-    const e = via[i];
+    const e = viaEdge[i];
     edges.push(e);
     i = graph.u[e] === i ? graph.v[e] : graph.u[e];
     nodes.push(i);
   }
-  return { edges: edges.reverse(), nodes: nodes.reverse(), cost: dist[to] };
+  return { edges: edges.reverse(), nodes: nodes.reverse(), cost: bestCost[to] };
 }
 
 /** What a route meets in a scenario: its length, how much of it is wet, and the worst water along it. */

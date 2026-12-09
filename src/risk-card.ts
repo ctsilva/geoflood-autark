@@ -55,25 +55,26 @@ export class RiskCard {
     this.exposure = Object.fromEntries(panes.map(([side], i) => [side, exposures[i]]));
     for (const [side, pane] of panes) this.hook(side, pane);
 
-    // The buildings counted: flooded in at least one of the scenarios shown.
+    // The buildings counted: flooded in at least one of the scenarios shown. Each chart's bars hold the same
+    // buildings, grouped by their class on that chart's side.
     const count = exposures[0].cls.length;
     const atRisk = (i: number) => exposures.some(e => e.cls[i] > 0);
-    const split = exposures.length > 1;
-    const keys = split ? KEYS : KEYS.slice(1);
-    // One scale for both charts, so bars compare across them.
-    const tallest = Math.max(1, ...exposures.flatMap(e => keys.map((_, k) => {
-      const cls = split ? k : k + 1;
-      let n = 0;
-      for (let i = 0; i < count; i++) if (e.cls[i] === cls && atRisk(i)) n++;
-      return n;
-    })));
-
     this.bins = exposures.map(e => {
       const members: number[][] = [[], [], [], [], []];
       const cls = new Uint8Array(count).fill(NOT_COUNTED);
-      for (let i = 0; i < count; i++) if (atRisk(i)) members[cls[i] = e.cls[i]].push(i);
+      for (let i = 0; i < count; i++) {
+        if (!atRisk(i)) continue;
+        const classId = e.cls[i];
+        cls[i] = classId;
+        members[classId].push(i);
+      }
       return { cls, members };
     });
+    // A single scenario has no Dry bar: every building it counts is flooded in it.
+    const split = exposures.length > 1;
+    const keys = split ? KEYS : KEYS.slice(1);
+    // One scale for both charts, so bars compare across them.
+    const tallest = Math.max(1, ...this.bins.flatMap(bin => bin.members.map(m => m.length)));
 
     for (const plot of this.plots) plot.destroy();
     const host = $('#risk-plots');
