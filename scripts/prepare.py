@@ -567,11 +567,26 @@ KEEP_INPUTS = False
 SOLVER = [str(SIM)]   # the command that runs one config; main() chooses
 
 
+FRAME_COUNT = (T1 - T0) // FRAME_EVERY + 1   # the solver writes a frame at T0 and every FRAME_EVERY s up to T1
+
+
+def run_complete(prefix, cells, frames):
+    """Whether a run's outputs are all there and of full size, so an interrupted run is not taken as done."""
+    sizes = {'hmax': 4 * cells, 'vmax': 4 * cells, 'tmax': 4 * cells}
+    if frames:
+        sizes['frames'] = 4 * cells * FRAME_COUNT
+    for ext, size in sizes.items():
+        path = Path(f'{prefix}.{ext}')
+        if not path.exists() or path.stat().st_size != size:
+            return False
+    return True
+
+
 def run(name, z, sea, level, rain=None, sink=0.0, frames=False, buildings=None):
     work = RAW / 'runs'
     work.mkdir(exist_ok=True)
     prefix = work / name
-    done = (work / f'{name}.hmax').exists() and (not frames or (work / f'{name}.frames').exists())
+    done = run_complete(prefix, z.size, frames)
     if done and not KEEP_INPUTS:
         return prefix
     ny, nx = z.shape
@@ -637,6 +652,12 @@ def frame_products(name, prefix, ny, nx, sea):
     path = OUT / f'{name}-frames.tif'
     to_cog(arrays, path, [f'depth at +{i * FRAME_EVERY // 60} min' for i in range(count)], band_interleave=True)
     return path.name, count
+
+
+def products_exist(entry):
+    """Whether every generated file a catalog entry names is in public/data."""
+    files = [entry['file'], entry.get('routing'), entry.get('exposure'), (entry.get('frames') or {}).get('file')]
+    return all((OUT / f).exists() for f in files if f)
 
 
 def figure_hash(left, layer='depth', cam=(), right=None, point=None):
@@ -738,7 +759,9 @@ def main():
 
     catalog_path = OUT / 'scenarios.json'
     catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else None
-    entries = {s['id']: s for s in (catalog['regions'][0]['scenarios'] if catalog else [])}
+    old_regions = catalog['regions'] if catalog else []
+    old_nyc = next((r for r in old_regions if r['id'] == 'nyc'), None)
+    entries = {s['id']: s for s in (old_nyc['scenarios'] if old_nyc else [])}
     chosen = [s for s in scenarios() if not args.only or args.only in s['id']]
     jobs = max(1, min(args.jobs, len(chosen)))
     global SOLVER
@@ -776,6 +799,29 @@ def main():
         entries[s['id']] = entry
 
     order = [s['id'] for s in scenarios()]
+    # Ours are listed only when every file they name exists (a run left out by --only may never have been made);
+    # entries someone added by hand, pointing at their own model outputs, are kept as they are, after ours.
+    ours = [entries[i] for i in order if i in entries and products_exist(entries[i])]
+    added = [e for i, e in entries.items() if i not in order]
+    nyc = {
+        'id': 'nyc', 'label': 'New York City, Lower Manhattan',
+        'view': {'center': [-73.993, 40.721], 'zoom': 14.2, 'pitch': 55, 'bearing': -29},
+        'dem': 'nyc-dem.tif', 'buildings': 'buildings.geojson', 'protection': 'escr.geojson', 'wall': 'escr-wall.geojson',
+        'streets': 'routing/streets.json',
+        'locations': [
+            {'label': 'Battery Park', 'center': [-74.0158, 40.7035], 'zoom': 16.3},
+            {'label': 'Financial District, Water St', 'center': [-74.0075, 40.7055], 'zoom': 16.5},
+            {'label': 'South Street Seaport', 'center': [-74.0030, 40.7066], 'zoom': 16.5},
+            {'label': 'East Village, Baruch Houses', 'center': [-73.9775, 40.7175], 'zoom': 16.2},
+            {'label': 'Con Edison East River complex', 'center': [-73.9735, 40.7285], 'zoom': 16.3},
+            {'label': 'Stuyvesant Town', 'center': [-73.9775, 40.7317], 'zoom': 16},
+            {'label': 'Tribeca, West Side Hwy', 'center': [-74.0125, 40.7190], 'zoom': 16.2},
+        ],
+        'figures': FIGURES,
+        'scenarios': ours + added,
+    }
+    # Other regions in the catalog are someone else's: keep them, and New York in its place.
+    regions = [nyc if r['id'] == 'nyc' else r for r in old_regions] if old_nyc else [nyc, *old_regions]
     catalog = {
         'about': 'Illustrative runs of a local-inertial flood model on open data; not calibrated. Replace or extend with '
                  'model outputs (HEC-RAS, PRIMo, ...) by adding entries that point at their COGs.',
@@ -784,25 +830,12 @@ def main():
             'velocity': {'band': 1, 'label': 'Maximum flow velocity', 'unit': 'm/s'},
             'vulnerability': {'band': 2, 'label': 'Physical vulnerability', 'unit': 'class'},
         },
-        'regions': [{
-            'id': 'nyc', 'label': 'New York City, Lower Manhattan',
-            'view': {'center': [-73.993, 40.721], 'zoom': 14.2, 'pitch': 55, 'bearing': -29},
-            'dem': 'nyc-dem.tif', 'buildings': 'buildings.geojson', 'protection': 'escr.geojson', 'wall': 'escr-wall.geojson',
-            'streets': 'routing/streets.json',
-            'locations': [
-                {'label': 'Battery Park', 'center': [-74.0158, 40.7035], 'zoom': 16.3},
-                {'label': 'Financial District, Water St', 'center': [-74.0075, 40.7055], 'zoom': 16.5},
-                {'label': 'South Street Seaport', 'center': [-74.0030, 40.7066], 'zoom': 16.5},
-                {'label': 'East Village, Baruch Houses', 'center': [-73.9775, 40.7175], 'zoom': 16.2},
-                {'label': 'Con Edison East River complex', 'center': [-73.9735, 40.7285], 'zoom': 16.3},
-                {'label': 'Stuyvesant Town', 'center': [-73.9775, 40.7317], 'zoom': 16},
-                {'label': 'Tribeca, West Side Hwy', 'center': [-74.0125, 40.7190], 'zoom': 16.2},
-            ],
-            'figures': FIGURES,
-            'scenarios': [entries[i] for i in order if i in entries],
-        }],
+        'regions': regions,
     }
-    catalog_path.write_text(json.dumps(catalog, indent=1))
+    # Write beside it and rename, so an interrupted write never leaves half a catalog.
+    tmp = catalog_path.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(catalog, indent=1))
+    os.replace(tmp, catalog_path)
     log('wrote', catalog_path)
 
 
