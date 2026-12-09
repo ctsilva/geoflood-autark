@@ -6,7 +6,7 @@
 // inspected location; from and to are the ends of the flood-aware route, rw its weights when not the defaults
 // (depth, velocity, vulnerability, first closed class). What a link does not hold is in `page` and `inspect`.
 import { choice, choices, custom, flag, integer, list, numbers, omitDefault } from '@urban-toolkit/autk-ui';
-import type { Codec, Values } from '@urban-toolkit/autk-ui';
+import type { Values } from '@urban-toolkit/autk-ui';
 import { VARIABLES } from './catalog';
 import type { Choice, Driver, Region } from './catalog';
 import { DEFAULT_WEIGHTS } from './routing';
@@ -65,7 +65,6 @@ export const fields = {
   to: lonLat,
   rw: weights,
 };
-type Key = keyof typeof fields;
 
 /** The view: everything a link reproduces. Read `settings.value`; change it with `settings.set` or `settings.update`. */
 export const settings = choices(fields);
@@ -77,40 +76,27 @@ export const page = { region: null as Region | null };
 /** What the point card draws under its values: not part of a link. */
 export const inspect = choices({ mode: choice(['human', 'map'], 'human') });
 
-/** A view stored as a hash (a figure, a saved view), as the model would hold it. */
-export function readView(hash: string): View {
-  const probe = choices(fields);
-  probe.restore(new URLSearchParams(hash.replace(/^#/, '')));
-  return probe.value;
-}
+/** The parameters of a hash (with or without the #). */
+const hashParams = (hash: string) => new URLSearchParams(hash.replace(/^#/, ''));
 
-/** A field of a view as its URL text, to compare views. */
-const text = (key: Key, view: View) => (fields[key] as Codec<unknown>).format(view[key]);
+/** A view stored as a hash (a figure, a saved view), as the model would hold it. */
+export const readView = (hash: string): View => settings.read(hashParams(hash));
 
 /** Whether a view stored as a hash is the view on screen. */
-export function isShown(hash: string): boolean {
-  const view = readView(hash);
-  return (Object.keys(fields) as Key[]).every(key => text(key, view) === text(key, settings.value));
-}
+export const isShown = (hash: string) => settings.same(readView(hash), settings.value);
+
+/** A view as a hash (without the #), as the URL would show it: for saving the view now. */
+export const viewHash = (view: View = settings.value) => settings.params(view).toString().replaceAll('%2C', ',');
 
 /**
  * Whether the region has exactly the scenario of each side a view's hash shows. The scenario controls fall back to
  * the closest scenario; a paper figure must not, since it would show something else under the figure's name.
  */
 export function viewAvailable(region: Region, hash: string): boolean {
-  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const params = hashParams(hash);
   const view = readView(hash);
   const has = (c: Choice) => region.scenarios.some(s => s.driver === c.driver && s.slr === c.slr && s.escr === c.escr);
   // A missing right side means its default, which the app leaves out of links; a missing left side is no view.
   return params.has('left') && has(view.left) && (!view.split || has(view.right));
 }
 
-/** A view as a hash (without the #), as the URL would show it: for saving the view now. */
-export function viewHash(view: View = settings.value): string {
-  const params = new URLSearchParams();
-  for (const key of Object.keys(fields) as Key[]) {
-    const value = text(key, view);
-    if (value !== null) params.set(key, value);
-  }
-  return params.toString().replaceAll('%2C', ',');
-}
