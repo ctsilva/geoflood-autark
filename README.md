@@ -163,17 +163,17 @@ orange on the maps; point at a building and its bar turns orange, with its class
 highlighted buildings stay highlighted when the scenario changes, to follow the same buildings from one to the next.
 In the split view each side has its chart, over the buildings flooded on either side, so the left chart's V4 bar can be
 selected and the right chart shows which classes the same buildings fall in with ESCR (in Sandy with 2050 sea level,
-447 of the 1,779 stay dry and all but one of the rest stay V4). The chart's features are the buildings themselves, in the order the maps draw them,
+447 of the 1,780 stay dry and all but one of the rest stay V4). The chart's features are the buildings themselves, in the order the maps draw them,
 so a selection passes between the chart and the maps as it is.
 
 `prepare.py` rasterizes each footprint onto the model grid and, for each scenario, keeps the maximum depth and the
 worst class of the cells it touches and of their neighbours: the model raises building cells, so the water is beside
-them. In Sandy with 2050 sea level, 3,359 of the 26,858 buildings get wet, 1,779 of them in V4 water; with ESCR, 2,591
-and 1,331.
+them. In Sandy with 2050 sea level, 3,361 of the 26,858 buildings get wet, 1,780 of them in V4 water; with ESCR, 2,593
+and 1,332.
 
-![Split view over the East Village and the Lower East Side in Sandy with 2050 sea level, without ESCR (left) and with it (right). The 1,779 buildings in V4 water on the left are selected in the left chart and drawn in orange on both maps; the right chart shows where they fall with ESCR, 447 of them dry](docs/images/buildings-at-risk.jpg)
+![Split view over the East Village and the Lower East Side in Sandy with 2050 sea level, without ESCR (left) and with it (right). The 1,780 buildings in V4 water on the left are selected in the left chart and drawn in orange on both maps; the right chart shows where they fall with ESCR, 447 of them dry](docs/images/buildings-at-risk.jpg)
 
-*The V4 bar of the left chart (Sandy, 2050 sea level) is selected: its 1,779 buildings turn orange on both maps, and
+*The V4 bar of the left chart (Sandy, 2050 sea level) is selected: its 1,780 buildings turn orange on both maps, and
 the right chart (with ESCR) shows that 447 of them stay dry (the blue part of its Dry bar) and the rest are still V4.*
 
 ## Data
