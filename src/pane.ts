@@ -91,7 +91,7 @@ export class Pane {
     const [lon, lat] = region.view.center;
     this.map.setView(view ?? { center: { longitude: lon, latitude: lat }, zoom: region.view.zoom,
       pitch: mode === '3d' ? region.view.pitch : 0, bearing: mode === '3d' ? region.view.bearing : 0 });
-    this.map.loadTiles(BASEMAP, { source: TILE_SOURCES.osmLight });
+    this.map.loadTiles(BASEMAP, { source: TILE_SOURCES.esriWorldImagery });
     if (mode === '3d') this.map.loadTerrain({ source: TERRAIN_TILE_SOURCES.awsTerrarium });
     if (region.buildings) {
       const buildings = await fetchGeojson(region.buildings);

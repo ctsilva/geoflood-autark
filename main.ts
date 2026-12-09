@@ -499,7 +499,7 @@ async function showOverview() {
     await overview.init();
     const [lon, lat] = S.region!.view.center;
     overview.setView({ center: { longitude: lon, latitude: lat }, zoom: S.region!.view.zoom - 1.6 });
-    overview.loadTiles('basemap', { source: TILE_SOURCES.osmLight });
+    overview.loadTiles('basemap', { source: TILE_SOURCES.esriWorldImagery });
     overview.draw();
   }
   const scenario = scenarioFor('left');
