@@ -821,14 +821,23 @@ def figure_scenarios(hash):
     return [f"nyc-{side.replace('.escr', '-escr').replace('.', '-')}" for side in sides]
 
 
+def url_number(value, digits):
+    """A number as the viewer writes it in a link: rounded to `digits` decimals, without trailing zeros."""
+    text = f'{value:.{digits}f}'.rstrip('0').rstrip('.')
+    return '0' if text in ('', '-0') else text
+
+
+# The right side's scenario when a link leaves it out (see `right` in src/state.ts).
+DEFAULT_RIGHT = 'coastal.current.escr'
+
+
 def figure_hash(left, layer='depth', cam=(), right=None, point=None):
     """A view as the viewer writes it in the URL (see src/state.ts): scenarios, layer, camera and inspected point."""
-    parts = ['region=nyc', f'left={left}'] + ([f'right={right}'] if right else []) + [f'layer={layer}']
-    parts += (['split=1'] if right else []) + ['mode=3d']
-    lon, lat, zoom, pitch, bearing = cam
-    parts.append(f'cam={lon:.5f},{lat:.5f},{zoom:.2f},{pitch:.1f},{bearing:.1f}')
+    parts = ['region=nyc', f'left={left}'] + ([f'right={right}'] if right and right != DEFAULT_RIGHT else [])
+    parts += [f'layer={layer}'] + (['split=1'] if right else []) + ['mode=3d']
+    parts.append('cam=' + ','.join(url_number(v, d) for v, d in zip(cam, (5, 5, 2, 1, 1))))
     if point:
-        parts.append(f'point={point[0]:.5f},{point[1]:.5f}')
+        parts.append(f'point={url_number(point[0], 5)},{url_number(point[1], 5)}')
     return '#' + '&'.join(parts)
 
 

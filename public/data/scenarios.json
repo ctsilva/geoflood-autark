@@ -97,52 +97,52 @@
     {
      "label": "Fig. 4a: Coastal flooding, Lower Manhattan",
      "note": "Sandy-like surge at today's sea level, seen from the harbor over Battery Park.",
-     "hash": "#region=nyc&left=coastal.current&layer=depth&mode=3d&cam=-74.01450,40.70350,16.50,62.0,20.0"
+     "hash": "#region=nyc&left=coastal.current&layer=depth&mode=3d&cam=-74.0145,40.7035,16.5,62,20"
     },
     {
      "label": "Fig. 5a: Sandy-like storm, current sea level",
      "note": "The Lower East Side and the East River. Figures 5b and 5c raise the sea level.",
-     "hash": "#region=nyc&left=coastal.current&layer=depth&mode=3d&cam=-73.97900,40.71800,15.70,55.0,15.0"
+     "hash": "#region=nyc&left=coastal.current&layer=depth&mode=3d&cam=-73.979,40.718,15.7,55,15"
     },
     {
      "label": "Fig. 5b: Sandy-like storm, 2080 sea level",
      "note": "The same view with 1.47 m of sea level rise (NPCC4 90th percentile).",
-     "hash": "#region=nyc&left=coastal.2080&layer=depth&mode=3d&cam=-73.97900,40.71800,15.70,55.0,15.0"
+     "hash": "#region=nyc&left=coastal.2080&layer=depth&mode=3d&cam=-73.979,40.718,15.7,55,15"
     },
     {
      "label": "Fig. 5c: Sandy-like storm, 2100 sea level",
      "note": "The same view with 1.91 m of sea level rise (NPCC4 90th percentile).",
-     "hash": "#region=nyc&left=coastal.2100&layer=depth&mode=3d&cam=-73.97900,40.71800,15.70,55.0,15.0"
+     "hash": "#region=nyc&left=coastal.2100&layer=depth&mode=3d&cam=-73.979,40.718,15.7,55,15"
     },
     {
      "label": "Fig. 6: Split view, 2080 without and with ESCR",
      "note": "With ESCR the East Village stays dry, as in the paper: the 2080 peak (4.9 m) stays just under the 5.0 m crest. The red line is the wall with its tie-ins to high ground at both ends.",
-     "hash": "#region=nyc&left=coastal.2080&right=coastal.2080.escr&layer=depth&split=1&mode=3d&cam=-73.97600,40.72200,14.60,60.0,10.0"
+     "hash": "#region=nyc&left=coastal.2080&right=coastal.2080.escr&layer=depth&split=1&mode=3d&cam=-73.976,40.722,14.6,60,10"
     },
     {
      "label": "Fig. 7: Point information, Church St",
      "note": "The point clicked in the paper (-74.00802, 40.71720). The paper does not name the scenario; this is 2080. Switch the layer to velocity and vulnerability for panels c and d.",
-     "hash": "#region=nyc&left=coastal.2080&layer=depth&mode=3d&cam=-74.00800,40.71640,17.40,50.0,30.0&point=-74.00802,40.71720"
+     "hash": "#region=nyc&left=coastal.2080&layer=depth&mode=3d&cam=-74.008,40.7164,17.4,50,30&point=-74.00802,40.7172"
     },
     {
      "label": "Fig. 14: Baruch Houses, 2050, depth",
      "note": "Sandy with 2050 sea level, without and with ESCR. Without it the Baruch Houses flood by about 1.7 m; with it they stay dry, as in the paper.",
-     "hash": "#region=nyc&left=coastal.2050&right=coastal.2050.escr&layer=depth&split=1&mode=3d&cam=-73.97700,40.71700,16.10,55.0,20.0"
+     "hash": "#region=nyc&left=coastal.2050&right=coastal.2050.escr&layer=depth&split=1&mode=3d&cam=-73.977,40.717,16.1,55,20"
     },
     {
      "label": "Fig. 14: Baruch Houses, 2050, vulnerability",
      "note": "The same comparison by vulnerability class (V3 and V4 are the high-risk classes).",
-     "hash": "#region=nyc&left=coastal.2050&right=coastal.2050.escr&layer=vulnerability&split=1&mode=3d&cam=-73.97700,40.71700,16.10,55.0,20.0"
+     "hash": "#region=nyc&left=coastal.2050&right=coastal.2050.escr&layer=vulnerability&split=1&mode=3d&cam=-73.977,40.717,16.1,55,20"
     },
     {
      "label": "Fig. 15: Con Edison complex, today, without and with ESCR",
      "note": "Without ESCR the plant floods by about 0.7 m at today's sea level; with it the plant stays dry, as in the paper.",
-     "hash": "#region=nyc&left=coastal.current&right=coastal.current.escr&layer=depth&split=1&mode=3d&cam=-73.97350,40.72800,16.40,55.0,30.0"
+     "hash": "#region=nyc&left=coastal.current&layer=depth&split=1&mode=3d&cam=-73.9735,40.728,16.4,55,30"
     },
     {
      "label": "Fig. 15: Con Edison complex, 2080, without and with ESCR",
      "note": "Without ESCR the plant floods by about 2.1 m in 2080; with it the plant stays dry, as in the paper. (In 2100 the 5.35 m peak tops the 5.0 m crest.)",
-     "hash": "#region=nyc&left=coastal.2080&right=coastal.2080.escr&layer=depth&split=1&mode=3d&cam=-73.97350,40.72800,16.40,55.0,30.0"
+     "hash": "#region=nyc&left=coastal.2080&right=coastal.2080.escr&layer=depth&split=1&mode=3d&cam=-73.9735,40.728,16.4,55,30"
     }
    ],
    "scenarios": [
