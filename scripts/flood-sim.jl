@@ -16,7 +16,7 @@
 #   init          float32 raw file, initial depth (m), for still water already standing at t0 (optional)
 #   manning       Manning's n (s/m^(1/3))
 #   frame_every   seconds between depth frames (0 = none)
-#   out           prefix for outputs: <out>.hmax, <out>.vmax, <out>.tmax (float32), <out>.frames (float32 * n)
+#   out           prefix for outputs: <out>.hmax, <out>.vmax, <out>.tmax (float32), <out>.frames (float32 * n, the first at t0)
 #
 # Grids are stored row by row from the north, which is Julia's column-major order for an nx × ny matrix: z[i, j] is
 # column i of row j. qx[i, j] is the flux across the face west of cell i (i = nx + 1 is the east edge), qy[i, j] the
@@ -120,6 +120,9 @@ function simulate(cfg)
     rain = haskey(cfg, "rain") ? series(cfg["rain"]) : ([0.0], [0.0])
 
     hmax, vmax, tmax = zeros(Float32, nx, ny), zeros(Float32, nx, ny), fill(NaN32, nx, ny)
+    # The maxima start from the initial water: a cell that starts wet and drains peaks at time zero.
+    startwet = .!sea .& (h .> 0)
+    hmax[startwet] .= h[startwet]; tmax[startwet] .= 0f0
     qx, qy = zeros(Float32, nx + 1, ny), zeros(Float32, nx, ny + 1)
     qxo, qyo = similar(qx), similar(qy)
     rowmax = zeros(Float32, ny)
@@ -127,7 +130,14 @@ function simulate(cfg)
     isfile("$out.frames") && rm("$out.frames")
     frames, next_frame, t, steps = 0, t0, t0, 0
 
-    while t < t1
+    while true
+        # A frame is the depth at its time: the first one at t0, before any step.
+        if frame_every > 0 && t >= next_frame - 1e-6
+            open(io -> write(io, ifelse.(sea, 0f0, h)), "$out.frames", "a")
+            frames += 1
+            next_frame += frame_every
+        end
+        t >= t1 && break
         eta_b = Float32(interp(level, t))
         rows(j -> rowmax[j] = boundary_row!(h, z, sea, eta_b, j), 1:ny)
         hdeep = maximum(rowmax)
@@ -141,12 +151,6 @@ function simulate(cfg)
         rain_ms = Float32(step_value(rain, t) / 1000 / 3600)
         rows(j -> continuity_row!(h, hmax, vmax, tmax, qx, qy, sea, roof, rain_ms, sink, fdt, fdx, now, j), 1:ny)
         t += dt; steps += 1
-
-        if frame_every > 0 && t >= next_frame - 1e-6
-            open(io -> write(io, ifelse.(sea, 0f0, h)), "$out.frames", "a")
-            frames += 1
-            next_frame += frame_every
-        end
         steps % 5000 == 0 && println(stderr, "  t=$(round(Int, t - t0)) s of $(round(Int, t1 - t0)), dt=$(round(dt, digits=2)) s, level $(round(eta_b, digits=2)) m")
     end
     hmax[sea] .= 0; vmax[sea] .= 0; tmax[sea] .= NaN32

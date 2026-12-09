@@ -114,7 +114,11 @@ int main(int argc, char **argv) {
     float *qx = calloc((size_t)(nx + 1) * ny, sizeof(float));   /* face i between cells i-1 and i, per row */
     float *qy = calloc((size_t)nx * (ny + 1), sizeof(float));   /* face j between rows j-1 and j, per column */
     float *qxo = malloc((size_t)(nx + 1) * ny * sizeof(float)), *qyo = malloc((size_t)nx * (ny + 1) * sizeof(float));
-    for (size_t i = 0; i < n; i++) tmax[i] = NAN;
+    /* The maxima start from the initial water: a cell that starts wet and drains peaks at time zero. */
+    for (size_t i = 0; i < n; i++) {
+        tmax[i] = NAN;
+        if (!is_sea[i] && h[i] > 0) { hmax[i] = h[i]; tmax[i] = 0; }
+    }
 
     char frames_path[1024];
     snprintf(frames_path, sizeof frames_path, "%s.frames", out);
@@ -124,7 +128,17 @@ int main(int argc, char **argv) {
 
     const float n2 = (float)(manning * manning), fdx = (float)dx;
     double t = t0; long steps = 0;
-    while (t < t1) {
+    for (;;) {
+        /* a frame is the depth at its time: the first one at t0, before any step */
+        if (frame_every > 0 && t >= next_frame - 1e-6) {
+            float *frame = malloc(n * sizeof(float));
+            for (size_t i = 0; i < n; i++) frame[i] = is_sea[i] ? 0.f : h[i];
+            write_raw(out, "frames", frame, n * sizeof(float), "ab");
+            free(frame);
+            frames++;
+            next_frame += frame_every;
+        }
+        if (t >= t1) break;
         /* open water follows the boundary level */
         float eta_b = (float)interp(&lv, t);
         float hdeep = 0;
@@ -188,15 +202,6 @@ int main(int argc, char **argv) {
             }
         }
         t += dt; steps++;
-
-        if (frame_every > 0 && t >= next_frame - 1e-6) {
-            float *frame = malloc(n * sizeof(float));
-            for (size_t i = 0; i < n; i++) frame[i] = is_sea[i] ? 0.f : h[i];
-            write_raw(out, "frames", frame, n * sizeof(float), "ab");
-            free(frame);
-            frames++;
-            next_frame += frame_every;
-        }
         if (steps % 5000 == 0) fprintf(stderr, "  t=%.0f s of %.0f, dt=%.2f s, level %.2f m\n", t - t0, t1 - t0, dt, eta_b);
     }
     for (size_t i = 0; i < n; i++) if (is_sea[i]) { hmax[i] = 0; vmax[i] = 0; tmax[i] = NAN; }
