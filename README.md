@@ -6,7 +6,10 @@ Model-Agnostic Web Platform for 3D Flood Risk Visualization*, SSRN 7292962), whi
 TiTiler. Here the browser reads the flood rasters itself: each scenario is one Cloud Optimized GeoTIFF, read by range
 requests and colored on the GPU, so no tile server is needed.
 
-![Split view: coastal flooding in 2080 with ESCR (left) and without (right), colored by vulnerability class](docs/images/split-view.jpg)
+![Split view of the East Village and the Lower East Side: coastal flooding in 2080 with ESCR (left) and without (right), colored by vulnerability class over aerial imagery. On the left, ESCR's raised parks are green and its wall and tie-ins red; behind them the neighbourhood stays dry, while on the right V4 water fills the streets near the river](docs/images/split-view.jpg)
+
+*Coastal flooding in 2080 with ESCR (left) and without it (right), by vulnerability class. The green areas are ESCR's
+raised parks and the red line its wall and tie-ins.*
 
 ## Running
 
@@ -104,14 +107,17 @@ in 2050 and in 2080; only the 2100 peak (5.35 m) tops the 5.0 m crest. Figures 8
 because their locations cannot be read from the images. The figure views are listed in `scripts/prepare.py`
 (`FIGURES`) and written to the catalog.
 
-![The Fig. 14 view: the Baruch Houses under Sandy with 2050 sea level, without and with ESCR, by vulnerability class](docs/images/paper-figure-14.jpg)
+![The Fig. 14 view: the Baruch Houses under Sandy with 2050 sea level, without ESCR (left, V3 and V4 water between the towers) and with it (right, dry behind the raised East River Park)](docs/images/paper-figure-14.jpg)
+
+*The Fig. 14 view, picked from the Views menu: without ESCR (left) V3 and V4 water fills the Baruch Houses; with it
+(right) the raised East River Park keeps them dry. The menu's note says what the paper's figure shows.*
 
 | | |
 | --- | --- |
-| ![The animation player stepping through coastal flooding at today's sea level](docs/images/animation.jpg) | ![The pluvial scenario in the flat 2D view](docs/images/pluvial-2d.jpg) |
-| The animation: flood depth every 10 minutes through the night of Sandy, here at 10 PM on 29 October | Rain only (Ida-like), in 2D: water collects in low streets rather than along the shore |
+| ![The animation player stepping through coastal flooding at today's sea level, seen from the south over Lower Manhattan](docs/images/animation.jpg) | ![The pluvial scenario in the flat 2D view over aerial imagery](docs/images/pluvial-2d.jpg) |
+| The animation: flood depth every 10 minutes through the night of Sandy at today's sea level, here at 10 PM on 29 October, five hours in. The water already lines the Battery, the Lower East Side and the Brooklyn waterfront | Rain only (Ida-like), in the flat 2D view: water collects in low streets and underpasses across the island rather than along the shore |
 
-<img src="docs/images/point-information.png" alt="Point information: depths, velocity, vulnerability class and the human-depth figure" width="300" align="right">
+<img src="docs/images/point-information.png" alt="Point information at the Baruch Houses in Sandy with 2050 sea level: 2.25 m deep, 0.11 m/s, class V4, drawn over an adult and a child" width="300" align="right">
 
 **Point information.** Clicking the map reads the maximum depth, maximum velocity and vulnerability class at that point
 (for both scenarios in the split view) and draws the depth against an adult and a child. The other overlay is a flat
@@ -135,6 +141,9 @@ V4 water along the FDR; the flood-aware route takes the avenues inland, 3.9 km w
 deep.
 
 ![The flood-aware route from Bellevue Hospital to Grand St in Sandy with 2050 sea level: the green route keeps to the avenues inland, the grey shortest route runs along the flooded FDR Drive](docs/images/flood-aware-route.jpg)
+
+*Bellevue Hospital (top) to Grand St at the FDR Drive (red point) in Sandy with 2050 sea level. The green route keeps
+to the avenues inland; the grey shortest route, under the dark blue water along the FDR, is 3.0 km in V4 water.*
 
 ## Data
 

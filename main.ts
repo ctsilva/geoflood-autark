@@ -632,7 +632,7 @@ async function main() {
   readHash();
   S.region = catalog.regions.find(r => r.id === S.regionId) ?? catalog.regions[0];
   $('#provenance').textContent = catalog.about + ' Elevation: USGS 3DEP 1 m DEM (2013). Water level: NOAA, The Battery (8518750). ' +
-    'Buildings and parks: © OpenStreetMap contributors. Terrain tiles: Mapzen/AWS.';
+    'Buildings and parks: © OpenStreetMap contributors. Terrain tiles: Mapzen/AWS. Imagery: Esri World Imagery.';
   $('#about-data').textContent = 'The bundled scenarios come from a simple open-data flood model, not from GeoFlood Studio.';
 
   $<HTMLSelectElement>('#region').replaceChildren(...catalog.regions.map(r => new Option(r.label, r.id, false, r === S.region)));
