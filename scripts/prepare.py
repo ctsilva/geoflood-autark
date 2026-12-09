@@ -18,7 +18,6 @@ The model is illustrative: it is not calibrated, and its results are not the Geo
 """
 import argparse
 import json
-import math
 import os
 import re
 import shutil
@@ -27,6 +26,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 from osgeo import gdal, ogr, osr
@@ -91,7 +91,7 @@ FRAME_EVERY = 600        # s
 #
 # arr: the ARR (2019) combined hazard thresholds, used before the curves were found:
 #   V1 D <= 0.3, V <= 2.0, DV <= 0.3;  V2 D <= 0.5, V <= 2.0, DV <= 0.6;  V3 D <= 1.2, V <= 2.0, DV <= 0.6;  V4 otherwise
-VULNERABILITY = 'milanesi'
+VULNERABILITY_METHODS = ('milanesi', 'arr')
 
 
 def h_adults(v):
@@ -106,8 +106,7 @@ def cars_stable(d, v):
     return (d <= 0.3) & (v <= 2.0) & (d * v <= 0.3)
 
 
-def vulnerability(d, v, method=None):
-    method = method or VULNERABILITY
+def vulnerability(d, v, method='milanesi'):
     cls = np.full(d.shape, 4, np.float32)
     if method == 'milanesi':
         cls[d <= h_adults(v)] = 3
@@ -425,7 +424,27 @@ def write_street_graph(graph):
     log(f'streets.json: {len(lonlat)} vertices, {len(edges)} edges, {length.sum() / 1000:.0f} km')
 
 
-def street_flood(graph, hmax, vmax, sea):
+class Flood(NamedTuple):
+    """A run's flood on the model grid: where it is wet (at least FLOOD_MIN deep, on land), and there its maximum depth,
+    maximum speed (capped at 10 m/s) and vulnerability class; 0 where dry."""
+    wet: np.ndarray
+    depth: np.ndarray
+    speed: np.ndarray
+    cls: np.ndarray
+
+
+def load_flood(prefix, sea, method):
+    """Read a run's maxima and classify them with the given vulnerability method."""
+    ny, nx = sea.shape
+    hmax = np.fromfile(f'{prefix}.hmax', np.float32).reshape(ny, nx)
+    vmax = np.fromfile(f'{prefix}.vmax', np.float32).reshape(ny, nx)
+    wet = (hmax >= FLOOD_MIN) & ~sea
+    return Flood(wet=wet, depth=np.where(wet, hmax, 0).astype(np.float32),
+                 speed=np.where(wet, np.minimum(vmax, 10.0), 0).astype(np.float32),
+                 cls=np.where(wet, vulnerability(hmax, vmax, method), 0).astype(np.uint8))
+
+
+def street_flood(graph, flood):
     """Per edge: the maximum depth, speed and class of the cells under points every STREET_SAMPLE m along it."""
     _lonlat, xy, edges, length, is_bridge = graph
     counts = np.maximum(2, np.ceil(length / STREET_SAMPLE).astype(int) + 1)
@@ -433,25 +452,18 @@ def street_flood(graph, hmax, vmax, sea):
     start = np.repeat(np.cumsum(counts) - counts, counts)
     t = (np.arange(counts.sum()) - start) / (np.repeat(counts, counts) - 1)
     p = xy[edges[edge, 0]] * (1 - t)[:, None] + xy[edges[edge, 1]] * t[:, None]
-    ny, nx = hmax.shape
+    ny, nx = flood.wet.shape
     col = np.clip(((p[:, 0] - EXTENT[0]) / CELL).astype(int), 0, nx - 1)
     row = np.clip(((EXTENT[3] - p[:, 1]) / CELL).astype(int), 0, ny - 1)
-    h, v, s = hmax[row, col], vmax[row, col], sea[row, col]
-    wet = (h >= FLOOD_MIN) & ~s
-    depth = np.where(wet, h, 0)
-    speed = np.where(wet, np.minimum(v, 10.0), 0)
-    cls = np.where(wet, vulnerability(h, v), 0)
     offsets = np.cumsum(counts) - counts
-    out = [np.maximum.reduceat(a, offsets) for a in (depth, speed, cls)]
+    out = [np.maximum.reduceat(a[row, col], offsets) for a in (flood.depth, flood.speed, flood.cls)]
     for a in out:
         a[is_bridge] = 0
     return out
 
 
-def routing_products(name, graph, prefix, ny, nx, sea):
-    hmax = np.fromfile(f'{prefix}.hmax', np.float32).reshape(ny, nx)
-    vmax = np.fromfile(f'{prefix}.vmax', np.float32).reshape(ny, nx)
-    depth, speed, cls = street_flood(graph, hmax, vmax, sea)
+def routing_products(name, graph, flood):
+    depth, speed, cls = street_flood(graph, flood)
     data = np.concatenate([np.minimum(255, np.round(depth / 0.02)), np.minimum(255, np.round(speed / 0.02)), cls])
     path = ROUTING / f'{name}.bin'
     data.astype(np.uint8).tofile(path)
@@ -486,12 +498,9 @@ def building_labels():
     return mem.GetRasterBand(1).ReadAsArray(), len(collection['features'])
 
 
-def building_exposure(name, labels, count, prefix, ny, nx, sea):
-    hmax = np.fromfile(f'{prefix}.hmax', np.float32).reshape(ny, nx)
-    vmax = np.fromfile(f'{prefix}.vmax', np.float32).reshape(ny, nx)
-    wet = (hmax >= FLOOD_MIN) & ~sea
-    depth = np.where(wet, hmax, 0).astype(np.float32)
-    cls = np.where(wet, vulnerability(hmax, vmax), 0).astype(np.uint8)
+def building_exposure(name, labels, count, flood):
+    ny, nx = labels.shape
+    depth, cls = flood.depth, flood.cls
     worst_depth, worst_cls = np.zeros(count, np.float32), np.zeros(count, np.uint8)
     # Each building reads its own cells and the cells beside them: the labels shifted by one cell each way.
     for dy, dx in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -507,6 +516,16 @@ def building_exposure(name, labels, count, prefix, ny, nx, sea):
     log(f'{name}: {int((worst_cls > 0).sum())} of {count} buildings flooded, by class',
         [int((worst_cls == c).sum()) for c in (1, 2, 3, 4)])
     return f'exposure/{path.name}'
+
+
+class ModelGrids(NamedTuple):
+    """The model's grids, all of the same shape: the elevations the water sees (m NAVD88; buildings raised by
+    BUILDING_RISE), the same with the ESCR crest, open water, building cells, and the bare-earth elevation."""
+    ground: np.ndarray
+    ground_escr: np.ndarray
+    sea: np.ndarray
+    buildings: np.ndarray
+    bare: np.ndarray
 
 
 def model_grids():
@@ -559,7 +578,7 @@ def model_grids():
     z_escr = z.copy()
     z_escr[escr] = np.maximum(z_escr[escr], ESCR_CREST)
     log(f'grid {nx} x {ny}: {sea.sum()} open-water cells, {buildings.sum()} building cells, {escr.sum()} ESCR cells')
-    return z, z_escr, sea, buildings, z_bare
+    return ModelGrids(ground=z, ground_escr=z_escr, sea=sea, buildings=buildings, bare=z_bare)
 
 
 def write_wall(z, z_escr, path):
@@ -592,34 +611,50 @@ def _srs(code):
     return s
 
 
+class Series(NamedTuple):
+    """A time series for the solver: times in seconds from 2012-10-29 00:00 UTC, and values. The solver interpolates a
+    water level (m NAVD88) and holds a rain rate (mm/h) until the next time."""
+    times: np.ndarray
+    values: np.ndarray
+
+    def at(self, t):
+        """The value at time t, interpolated, and held beyond the ends."""
+        return float(np.interp(t, self.times, self.values))
+
+    def text(self, digits):
+        """The solver's input format: one `time value` line per sample."""
+        return ''.join(f'{t:g} {v:.{digits}f}\n' for t, v in zip(self.times, self.values))
+
+
 def battery_series(offset):
-    rows = (RAW / 'battery_sandy.csv').read_text().strip().splitlines()[1:]
-    out = []
-    for row in rows:
+    """The NOAA water level at the Battery during Sandy, raised by `offset` m of sea level rise."""
+    times, levels = [], []
+    for row in (RAW / 'battery_sandy.csv').read_text().strip().splitlines()[1:]:
         stamp, level = row.split(',')[:2]
         day, hm = stamp.split(' ')
         h, m = map(int, hm.split(':'))
-        t = (int(day[-2:]) - 29) * 86400 + h * 3600 + m * 60
-        out.append(f'{t} {float(level) + offset:.3f}')
-    return '\n'.join(out) + '\n'
+        times.append((int(day[-2:]) - 29) * 86400 + h * 3600 + m * 60)
+        levels.append(round(float(level) + offset, 3))
+    return Series(np.array(times, float), np.array(levels))
+
+
+def constant_level(level):
+    return Series(np.array([0.0]), np.array([level]))
 
 
 def rain_series():
-    lines = [f'{IDA_START + 3600 * i} {v * 25.4:.2f}' for i, v in enumerate(IDA_IN_PER_HOUR)]
-    lines.append(f'{IDA_START + 3600 * len(IDA_IN_PER_HOUR)} 0')
-    return '0 0\n' + '\n'.join(lines) + '\n'
+    """Ida-like rain, in mm/h: dry, then IDA_IN_PER_HOUR hour by hour from IDA_START, then dry."""
+    times = [0.0] + [IDA_START + 3600 * i for i in range(len(IDA_IN_PER_HOUR) + 1)]
+    rates = [0.0] + [round(v * 25.4, 2) for v in IDA_IN_PER_HOUR] + [0.0]
+    return Series(np.array(times, float), np.array(rates))
 
 
 def initial_depth(z, sea, buildings, level):
-    """Still water at the first boundary level, on land that is lower and connected to open water, so the run does not
+    """Still water at the boundary level at T0, on land that is lower and connected to open water, so the run does not
     start with a dam-break wave over land that the harbor already covers."""
-    eta0 = float(level.split()[1]) if level.split()[0] == '0' else float(np.interp(T0, *zip(*[map(float, l.split()) for l in level.strip().splitlines()])))
+    eta0 = level.at(T0)
     wet = grow(sea, sea | ((z < eta0) & ~buildings))
     return np.where(wet & ~sea, eta0 - z, 0).astype(np.float32)
-
-
-KEEP_INPUTS = False
-SOLVER = [str(SIM)]   # the command that runs one config; main() chooses
 
 
 FRAME_COUNT = (T1 - T0) // FRAME_EVERY + 1   # the solver writes a frame at T0 and every FRAME_EVERY s up to T1
@@ -637,30 +672,42 @@ def run_complete(prefix, cells, frames):
     return True
 
 
-def run(name, z, sea, level, rain=None, sink=0.0, frames=False, buildings=None):
+class Solver(NamedTuple):
+    """How to run the flood model: the command that takes one config file, and whether to keep each run's input grids
+    (in data-raw/runs, to rerun the solver by hand)."""
+    command: list
+    keep_inputs: bool = False
+
+
+def run(scenario, grids, solver):
+    """Run the model for one scenario, unless a complete run is already in data-raw/runs; returns the output prefix."""
+    name, frames = scenario['id'], scenario['frames']
+    level, rain = scenario['level'], scenario.get('rain')
+    z = grids.ground_escr if scenario['escr'] else grids.ground
     work = RAW / 'runs'
     work.mkdir(exist_ok=True)
     prefix = work / name
     done = run_complete(prefix, z.size, frames)
-    if done and not KEEP_INPUTS:
+    if done and not solver.keep_inputs:
         return prefix
     ny, nx = z.shape
     z.astype(np.float32).tofile(work / f'{name}.dem')
-    sea.astype(np.uint8).tofile(work / f'{name}.sea')
-    (work / f'{name}.level').write_text(level)
-    buildings.astype(np.uint8).tofile(work / f'{name}.roof')
-    initial_depth(z, sea, buildings, level).tofile(work / f'{name}.init')
+    grids.sea.astype(np.uint8).tofile(work / f'{name}.sea')
+    (work / f'{name}.level').write_text(level.text(3))
+    grids.buildings.astype(np.uint8).tofile(work / f'{name}.roof')
+    initial_depth(z, grids.sea, grids.buildings, level).tofile(work / f'{name}.init')
     cfg = [f'nx {nx}', f'ny {ny}', f'dx {CELL}', f'dem {prefix}.dem', f'sea {prefix}.sea', f't0 {T0}', f't1 {T1}',
-           f'level {prefix}.level', f'roof {prefix}.roof', f'init {prefix}.init', f'manning {MANNING}', f'frame_every {FRAME_EVERY if frames else 0}', f'out {prefix}']
+           f'level {prefix}.level', f'roof {prefix}.roof', f'init {prefix}.init', f'manning {MANNING}',
+           f'frame_every {FRAME_EVERY if frames else 0}', f'out {prefix}']
     if rain:
-        (work / f'{name}.rain').write_text(rain)
-        cfg += [f'rain {prefix}.rain', f'sink {sink}']
+        (work / f'{name}.rain').write_text(rain.text(2))
+        cfg += [f'rain {prefix}.rain', f'sink {scenario.get("sink", 0.0)}']
     (work / f'{name}.cfg').write_text('\n'.join(cfg) + '\n')
     if done:
         return prefix   # only the inputs were asked for
     log('running', name)
-    subprocess.run([*SOLVER, str(work / f'{name}.cfg')], check=True)
-    if not KEEP_INPUTS:
+    subprocess.run([*solver.command, str(work / f'{name}.cfg')], check=True)
+    if not solver.keep_inputs:
         for ext in ('dem', 'sea', 'roof', 'init'):
             (work / f'{name}.{ext}').unlink()
     return prefix
@@ -682,13 +729,12 @@ def to_cog(arrays, path, descriptions, band_interleave=False):
     tmp.unlink()
 
 
-def products(name, prefix, ny, nx, sea):
-    hmax = np.fromfile(f'{prefix}.hmax', np.float32).reshape(ny, nx)
-    vmax = np.fromfile(f'{prefix}.vmax', np.float32).reshape(ny, nx)
-    wet = (hmax >= FLOOD_MIN) & ~sea
-    depth = np.where(wet, hmax, np.nan).astype(np.float32)
-    speed = np.where(wet, np.minimum(vmax, 10.0), np.nan).astype(np.float32)
-    vul = np.where(wet, vulnerability(hmax, vmax), np.nan).astype(np.float32)
+def products(name, flood):
+    """The scenario's COG: maximum depth, maximum velocity and class, NaN where dry; and its statistics."""
+    wet = flood.wet
+    depth = np.where(wet, flood.depth, np.nan).astype(np.float32)
+    speed = np.where(wet, flood.speed, np.nan).astype(np.float32)
+    vul = np.where(wet, flood.cls, np.nan).astype(np.float32)
     path = OUT / f'{name}.tif'
     to_cog([depth, speed, vul], path, ['max depth (m)', 'max velocity (m/s)', 'vulnerability class'])
     stats = {'floodedKm2': round(float(wet.sum()) * CELL * CELL / 1e6, 3),
@@ -699,7 +745,9 @@ def products(name, prefix, ny, nx, sea):
     return path.name, stats
 
 
-def frame_products(name, prefix, ny, nx, sea):
+def frame_products(name, prefix, sea):
+    """The scenario's depth frames as the bands of one COG, NaN where dry."""
+    ny, nx = sea.shape
     raw = np.fromfile(f'{prefix}.frames', np.float32)
     count = raw.size // (ny * nx)
     frames = raw.reshape(count, ny, nx)
@@ -778,7 +826,7 @@ def scenarios():
         for escr in (False, True):
             out.append({'driver': 'coastal', 'slr': slr, 'escr': escr, 'level': battery_series(offset),
                         'frames': not escr and slr in ('current', '2080')})
-    out.append({'driver': 'pluvial', 'slr': 'current', 'escr': False, 'level': f'0 {PLUVIAL_LEVEL}\n', 'rain': rain_series(),
+    out.append({'driver': 'pluvial', 'slr': 'current', 'escr': False, 'level': constant_level(PLUVIAL_LEVEL), 'rain': rain_series(),
                 'sink': DRAINAGE_IN_PER_HOUR * 25.4, 'frames': True})
     # Compound at every sea level, as on GeoFlood Studio's site (the paper's Table 4 lists only the current one).
     for slr, offset in SLR.items():
@@ -790,68 +838,68 @@ def scenarios():
     return out
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--force', action='store_true', help='redo inputs and runs')
-    parser.add_argument('--only', help='run only scenarios whose id contains this text')
-    parser.add_argument('--keep-inputs', action='store_true',
-                        help='keep each run\'s input grids in data-raw/runs, to rerun scripts/flood-sim by hand')
-    parser.add_argument('--solver', choices=['julia', 'c'],
-                        help='flood model: scripts/flood-sim.jl (default when julia is installed) or scripts/flood-sim.c')
-    parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='model runs at once')
-    parser.add_argument('--vulnerability', choices=['milanesi', 'arr'], default='milanesi',
-                        help='vulnerability classes: Milanesi et al. (2015) stability curves (default) or ARR (2019) thresholds')
-    args = parser.parse_args()
-    global KEEP_INPUTS, VULNERABILITY
-    KEEP_INPUTS = args.keep_inputs
-    VULNERABILITY = args.vulnerability
-    prepare_inputs(args.force)
-    z, z_escr, sea, buildings, z_bare = model_grids()
-    ny, nx = z.shape
-    write_wall(z, z_escr, OUT / 'escr-wall.geojson')
-    if args.force or not (OUT / 'nyc-dem.tif').exists():
-        to_cog([np.where(sea, np.nan, z_bare).astype(np.float32)], OUT / 'nyc-dem.tif', ['ground elevation (m NAVD88)'])
+def prepare_geometry(force):
+    """Stage 1: the inputs, the model grids, the ESCR wall, the ground COG, the street graph and the building labels."""
+    prepare_inputs(force)
+    grids = model_grids()
+    write_wall(grids.ground, grids.ground_escr, OUT / 'escr-wall.geojson')
+    if force or not (OUT / 'nyc-dem.tif').exists():
+        to_cog([np.where(grids.sea, np.nan, grids.bare).astype(np.float32)], OUT / 'nyc-dem.tif',
+               ['ground elevation (m NAVD88)'])
+    graph = street_graph()
+    write_street_graph(graph)
+    labels, building_count = building_labels()
+    return grids, graph, labels, building_count
 
+
+def choose_solver(name, jobs, keep_inputs):
+    """The solver command: Julia or the C build of the same model, with threads shared between parallel runs."""
+    if name == 'julia':
+        # One run takes Julia's own choice, the performance cores: on CPUs with efficiency cores, using those too makes
+        # each step wait for them. Several runs at once share the cores as threads.
+        threads = 'auto' if jobs == 1 else max(1, (os.cpu_count() or 2) // jobs)
+        return Solver(['julia', f'--threads={threads}', str(SIM_JL)], keep_inputs)
+    if not SIM.exists():
+        subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
+    return Solver([str(SIM)], keep_inputs)
+
+
+def execute(chosen, grids, solver, jobs, force):
+    """Stage 2: run the chosen scenarios, several at once (each run is one process, multithreaded with Julia)."""
+    log('solver:', ' '.join(solver.command), f'({jobs} runs at once)')
+    if force:
+        for s in chosen:
+            for f in (RAW / 'runs').glob(f"{s['id']}.*"):
+                f.unlink()
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        return list(pool.map(lambda s: run(s, grids, solver), chosen))
+
+
+def write_products(chosen, prefixes, grids, graph, labels, building_count, method):
+    """Stage 3: each run's COGs, street flood and building exposure; returns their catalog entries."""
+    entries = {}
+    for s, prefix in zip(chosen, prefixes):
+        flood = load_flood(prefix, grids.sea, method)
+        file, stats = products(s['id'], flood)
+        entry = {'id': s['id'], 'driver': s['driver'], 'slr': s['slr'], 'escr': s['escr'], 'file': file, 'stats': stats,
+                 'routing': routing_products(s['id'], graph, flood),
+                 'exposure': building_exposure(s['id'], labels, building_count, flood)}
+        if s['frames']:
+            frames, count = frame_products(s['id'], prefix, grids.sea)
+            entry['frames'] = {'file': frames, 'count': count, 'every': FRAME_EVERY, 'start': '2012-10-29T21:00Z'
+                               if s['driver'] != 'pluvial' else None}
+        entries[s['id']] = entry
+    return entries
+
+
+def publish_catalog(new_entries):
+    """Stage 4: merge the new entries into public/data/scenarios.json and write it."""
     catalog_path = OUT / 'scenarios.json'
     catalog = json.loads(catalog_path.read_text()) if catalog_path.exists() else None
     old_regions = catalog['regions'] if catalog else []
     old_nyc = next((r for r in old_regions if r['id'] == 'nyc'), None)
     entries = {s['id']: s for s in (old_nyc['scenarios'] if old_nyc else [])}
-    chosen = [s for s in scenarios() if not args.only or args.only in s['id']]
-    jobs = max(1, min(args.jobs, len(chosen)))
-    global SOLVER
-    solver = args.solver or ('julia' if shutil.which('julia') else 'c')
-    if solver == 'julia':
-        # One run takes Julia's own choice, the performance cores: on CPUs with efficiency cores, using those too makes
-        # each step wait for them. Several runs at once share the cores as threads.
-        threads = 'auto' if jobs == 1 else max(1, (os.cpu_count() or 2) // jobs)
-        SOLVER = ['julia', f'--threads={threads}', str(SIM_JL)]
-    else:
-        if not SIM.exists():
-            subprocess.run(['cc', '-O3', '-march=native', '-o', str(SIM), str(SIM) + '.c', '-lm'], check=True)
-        SOLVER = [str(SIM)]
-    log('solver:', ' '.join(SOLVER), f'({jobs} runs at once)')
-    if args.force:
-        for s in chosen:
-            for f in (RAW / 'runs').glob(f"{s['id']}.*"):
-                f.unlink()
-    # Each run is one process (multithreaded with Julia); run several at once.
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        prefixes = list(pool.map(lambda s: run(s['id'], z_escr if s['escr'] else z, sea, s['level'], s.get('rain'),
-                                               s.get('sink', 0.0), s['frames'], buildings), chosen))
-    graph = street_graph()
-    write_street_graph(graph)
-    labels, building_count = building_labels()
-    for s, prefix in zip(chosen, prefixes):
-        file, stats = products(s['id'], prefix, ny, nx, sea)
-        entry = {'id': s['id'], 'driver': s['driver'], 'slr': s['slr'], 'escr': s['escr'], 'file': file, 'stats': stats,
-                 'routing': routing_products(s['id'], graph, prefix, ny, nx, sea),
-                 'exposure': building_exposure(s['id'], labels, building_count, prefix, ny, nx, sea)}
-        if s['frames']:
-            frames, count = frame_products(s['id'], prefix, ny, nx, sea)
-            entry['frames'] = {'file': frames, 'count': count, 'every': FRAME_EVERY, 'start': '2012-10-29T21:00Z'
-                               if s['driver'] != 'pluvial' else None}
-        entries[s['id']] = entry
+    entries.update(new_entries)
 
     order = [s['id'] for s in scenarios()]
     # Ours are listed only when every file they name exists (a run left out by --only may never have been made);
@@ -892,6 +940,29 @@ def main():
     tmp.write_text(json.dumps(catalog, indent=1))
     os.replace(tmp, catalog_path)
     log('wrote', catalog_path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--force', action='store_true', help='redo inputs and runs')
+    parser.add_argument('--only', help='run only scenarios whose id contains this text')
+    parser.add_argument('--keep-inputs', action='store_true',
+                        help='keep each run\'s input grids in data-raw/runs, to rerun scripts/flood-sim by hand')
+    parser.add_argument('--solver', choices=['julia', 'c'],
+                        help='flood model: scripts/flood-sim.jl (default when julia is installed) or scripts/flood-sim.c')
+    parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='model runs at once')
+    parser.add_argument('--vulnerability', choices=VULNERABILITY_METHODS, default='milanesi',
+                        help='vulnerability classes: Milanesi et al. (2015) stability curves (default) or ARR (2019) thresholds')
+    args = parser.parse_args()
+
+    chosen = [s for s in scenarios() if not args.only or args.only in s['id']]
+    jobs = max(1, min(args.jobs, len(chosen)))
+    solver = choose_solver(args.solver or ('julia' if shutil.which('julia') else 'c'), jobs, args.keep_inputs)
+
+    grids, graph, labels, building_count = prepare_geometry(args.force)
+    prefixes = execute(chosen, grids, solver, jobs, args.force)
+    entries = write_products(chosen, prefixes, grids, graph, labels, building_count, args.vulnerability)
+    publish_catalog(entries)
 
 
 if __name__ == '__main__':
