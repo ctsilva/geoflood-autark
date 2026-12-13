@@ -69,9 +69,28 @@ test('a bad hash gives the defaults', () => {
 });
 
 test('layers are drawn depth first, and old one-layer links still open', () => {
+  assert.deepEqual(state.readView('#layer=').layer, ['depth']);
+  assert.throws(() => state.settings.set('layer', []), RangeError);
   assert.deepEqual(state.readView('#layer=velocity').layer, ['velocity']);
   assert.deepEqual(state.readView('#layer=vulnerability,velocity').layer, ['velocity', 'vulnerability']);
   assert.equal(state.viewHash({ ...state.readView(''), layer: ['vulnerability', 'depth'] }).match(/layer=([^&]*)/)[1], 'depth,vulnerability');
+});
+
+test('editing layers exits animation in one snapshot; an explicit frame in a saved link survives', () => {
+  const { settings } = state;
+  const saved = settings.params();
+  settings.restore(new URLSearchParams('layer=depth&frame=7'));
+  const seen = [];
+  const off = settings.onChange((next, _old, options) => seen.push([next.layer, next.frame, options.history]));
+  try {
+    settings.set('layer', ['depth']);
+    settings.set('layer', ['velocity'], { history: 'push' });
+    settings.restore(new URLSearchParams('layer=vulnerability&frame=4'));
+    assert.deepEqual(seen, [[['velocity'], null, 'push'], [['vulnerability'], 4, undefined]]);
+  } finally {
+    off();
+    settings.restore(saved);
+  }
 });
 
 test('layers over the lowest are drawn partly transparent', () => {
@@ -233,4 +252,14 @@ test('viewAvailable: a figure needs exactly the scenario of each side it shows',
   assert.equal(state.viewAvailable(region, 'left=coastal.2080&right=coastal.2080.escr'), true, 'the right side counts only in a split view');
   assert.equal(state.viewAvailable(region, '#left=coastal.current'), false, 'no stand-in from the same driver');
   assert.equal(state.viewAvailable(region, '#layer=depth'), false);
+});
+
+test('an omitted right scenario uses its default; a malformed explicit scenario never qualifies a figure', () => {
+  const compare = '#left=coastal.current&split=1';
+  assert.ok(state.viewAvailable(region, compare));
+  for (const bad of ['', 'nonsense', 'coastal.current.unknown', 'coastal.current.escr.ignored']) {
+    assert.equal(state.viewAvailable(region, '#left=' + bad), false);
+    assert.equal(state.viewAvailable(region, compare + '&right=' + bad), false);
+  }
+  assert.ok(state.viewAvailable(region, '#left=coastal.current&right=nonsense'), 'a hidden side is irrelevant');
 });

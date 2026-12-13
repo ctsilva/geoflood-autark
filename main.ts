@@ -18,7 +18,7 @@
 import type { MapView } from '@urban-toolkit/autk-map';
 import { DRIVER_LABELS, VARIABLES, VARIABLE_LABELS, display, findScenario, label, loadCatalog, options, slrLabel } from './src/catalog';
 import type { Catalog, Driver, Variable } from './src/catalog';
-import { Opening, bindUrl, segmented, toggles } from '@urban-toolkit/autk-ui';
+import { Latest, Opening, bindUrl, segmented, toggles } from '@urban-toolkit/autk-ui';
 import { $, errorText, setStatus } from './src/page';
 import type { App } from './src/page';
 import { Pane, regionView } from './src/pane';
@@ -123,15 +123,19 @@ function closeRight() {
   $('#pane-right').hidden = true; // the left canvas grows, and autk-map redraws it at the new size
 }
 
-let scheduled: Promise<void> | null = null;
+const redraws = new Latest();
+let scheduled: Promise<boolean> | null = null;
 
 /** Run update() once for all the changes made in this turn; resolves when it is done. */
-function scheduleUpdate(): Promise<void> {
-  return scheduled ??= Promise.resolve().then(() => { scheduled = null; return update(); });
+function scheduleUpdate(): Promise<boolean> {
+  if (scheduled) return scheduled;
+  const current = redraws.start();
+  scheduled = Promise.resolve().then(() => { scheduled = null; return update(current); });
+  return scheduled;
 }
 
-/** Bring the maps, legend, summary and cards in line with the view. */
-async function update() {
+/** Bring the page in line with the view. A superseded redraw returns false to its caller. */
+async function update(current: () => boolean) {
   stopAnimation();
   const { split } = view();
   renderScenarioControls('left');
@@ -144,15 +148,9 @@ async function update() {
   const a = app.scenario('left');
   // The animation follows the left scenario: one without frames ends it, and a frame past its end is its last.
   settings.set('frame', app.display('left').frame, { source: DRAWN });
-  const tasks: Promise<unknown>[] = [left.show(app.display('left'))];
   $('#label-left').textContent = split ? label(a) : '';
-  if (split) {
-    const pane = await openRight();
-    if (pane && view().split) {
-      tasks.push(pane.show(app.display('right')));
-      $('#label-right').textContent = label(app.scenario('right'));
-    }
-  } else closeRight();
+  if (split) $('#label-right').textContent = label(app.scenario('right'));
+  else closeRight();
   $('#animate').toggleAttribute('disabled', !a.frames);
   $('#animate').title = a.frames ? 'Play the depth of this scenario over time' : 'This scenario has no time steps';
   $('#player').hidden = view().frame === null;
@@ -160,15 +158,22 @@ async function update() {
   renderLegend();
   renderSummary();
   setStatus(split ? '' : label(a));
+  async function showRight() {
+    const pane = await openRight();
+    if (current() && pane) await pane.show(app.display('right'));
+  }
   try {
-    await Promise.all(tasks);
+    await Promise.all([left.show(app.display('left')), split ? showRight() : undefined]);
   } catch (e) {
+    if (!current()) return false;
     console.error(e);
     setStatus(`Could not show the scenario: ${errorText(e)}`, true);
   }
+  if (!current()) return false;
   void points.refresh();
   void routes.refresh();
   void risk.refresh();
+  return true;
 }
 
 // ---------- scenario controls ----------
@@ -241,7 +246,8 @@ function renderFrameLabel() {
 
 /** One legend per kind of display on screen: a frame's depth, and the layers of the maxima (top layer first). */
 function renderLegend() {
-  const legends = app.panes().map(([side]) => app.display(side).frame !== null ? legendHtml('depth', 'Flood depth at this time')
+  const sides: Side[] = view().split ? ['left', 'right'] : ['left'];
+  const legends = sides.map(side => app.display(side).frame !== null ? legendHtml('depth', 'Flood depth at this time')
     : [...view().layer].reverse().map(v => legendHtml(v)).join(''));
   $('#legend').innerHTML = [...new Set(legends)].join('');
 }
@@ -265,7 +271,11 @@ async function goToFrame(frame: number) {
 function play() {
   const frames = app.scenario('left').frames;
   if (!frames) return;
-  if (view().frame === null) { settings.set('frame', 0, { history: 'push' }); void scheduleUpdate().then(play); return; }
+  if (view().frame === null) {
+    settings.set('frame', 0, { history: 'push' });
+    void scheduleUpdate().then(current => { if (current && view().frame !== null) play(); });
+    return;
+  }
   const run = playing = Symbol('play');
   renderFrameLabel();
   void (async () => {
@@ -299,14 +309,14 @@ async function applyView() {
   const hadRight = right !== null;
   void flyCamera(target);
   if (!point) points.clear();
-  await update();
+  const applied = await scheduleUpdate();
   // A right pane that opened just now started from the left camera in mid-flight: put it where the flight ends.
-  if (!hadRight) right?.setView(target);
+  if (applied && !hadRight && view().cam === cam && view().mode === mode) right?.setView(target);
 }
 
 /** The figure or saved view on screen, as a menu value ("figure:3", "saved:name"), or '' for none. */
 function viewMatching(): string {
-  const figure = (page.region!.figures ?? []).findIndex(f => isShown(f.hash));
+  const figure = (page.region!.figures ?? []).findIndex(f => isShown(f.hash) && viewAvailable(page.region!, f.hash));
   if (figure >= 0) return `figure:${figure}`;
   const saved = savedViews(page.region!.id).find(v => isShown(v.hash));
   return saved ? `saved:${saved.name}` : '';
@@ -384,7 +394,6 @@ function redraw(next: View, previous: View) {
     for (const [, pane] of app.panes()) pane.setMode(next.mode);
     cameraMoved();
   }
-  if (changed('layer') && next.frame !== null) settings.set('frame', null);   // another layer shows the maxima
   if (changed('region', 'left', 'right', 'layer', 'split', 'frame')) void scheduleUpdate();   // refreshes the cards too
   else {
     if (changed('point')) { if (next.point) void points.refresh(); else points.clear(); }
@@ -402,7 +411,7 @@ function wireControls(catalog: Catalog) {
   wireScenarioControls('left');
   wireScenarioControls('right');
   mount('#variable', toggles(settings, 'layer', {
-    label: 'Layers drawn', className: 'seg', text: v => VARIABLE_LABELS[v], minimum: 1, history: 'push',
+    label: 'Layers drawn', className: 'seg', text: v => VARIABLE_LABELS[v], history: 'push',
     title: (_, on) => on && view().layer.length === 1 ? 'At least one layer stays on' : on ? 'Hide this layer' : 'Draw this layer on top',
   }));
   mount('#mode', segmented(settings, 'mode', { label: 'Map view', className: 'seg', text: m => m.toUpperCase() }));
@@ -472,7 +481,7 @@ async function main() {
   wireControls(catalog);
   wireViews();
   followView();
-  await update();
+  await scheduleUpdate();
   // A hook for scripted checks (scripts/screenshot.mjs): the view, the panes, and inspecting a point.
   Object.assign(window, { geoflood: { settings, panes: () => [left, right], inspectLonLat: (lon: number, lat: number) => points.inspect([lon, lat]) } });
 }

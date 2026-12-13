@@ -21,8 +21,9 @@ export const encodeChoice = (c: Choice) => `${c.driver}.${c.slr}${c.escr ? '.esc
 
 export function decodeChoice(text: string | null): Choice | null {
   if (!text) return null;
-  const [driver, slr, escr] = text.split('.');
+  const [driver, slr, escr, extra] = text.split('.');
   if (!DRIVERS.includes(driver as Driver) || !slr) return null;
+  if (extra !== undefined || (escr !== undefined && escr !== 'escr')) return null;
   return { driver: driver as Driver, slr, escr: escr === 'escr' };
 }
 
@@ -47,8 +48,8 @@ export const fields = {
   region: custom<string>(raw => raw ?? '', id => id || null),
   left: scenario({ driver: 'coastal', slr: 'current', escr: false }),
   right: omitDefault(scenario({ driver: 'coastal', slr: 'current', escr: true })),
-  /** The layers drawn, bottom to top, in the order of VARIABLES; the layer buttons keep at least one on. */
-  layer: list(choice(VARIABLES, 'depth'), ['depth'], { order: 'options' }),
+  /** The visible layers, bottom to top. An empty layer parameter restores depth. */
+  layer: list(choice(VARIABLES, 'depth'), ['depth'], { order: 'options', minimum: 1 }),
   split: flag(),
   mode: choice(['3d', '2d'], '3d'),
   /** The depth frame shown, or null for the scenario's maximum. */
@@ -67,7 +68,14 @@ export const fields = {
 };
 
 /** The view: everything a link reproduces. Read `settings.value`; change it with `settings.set` or `settings.update`. */
-export const settings = choices(fields);
+export const settings = choices(fields, {
+  edit(patch, previous) {
+    // Picking layers during playback returns to the maxima. A saved view may explicitly include a frame.
+    if (!patch.layer || patch.frame !== undefined || previous.frame === null) return patch;
+    const changed = fields.layer.format(patch.layer) !== fields.layer.format(previous.layer);
+    return changed ? { ...patch, frame: null } : patch;
+  },
+});
 export type View = Values<typeof fields>;
 
 /** What the page holds beyond the view: the region's catalog entry. */
@@ -94,9 +102,11 @@ export const viewHash = (view: View = settings.value) => settings.params(view).t
  */
 export function viewAvailable(region: Region, hash: string): boolean {
   const params = hashParams(hash);
-  const view = readView(hash);
-  const has = (c: Choice) => region.scenarios.some(s => s.driver === c.driver && s.slr === c.slr && s.escr === c.escr);
-  // A missing right side means its default, which the app leaves out of links; a missing left side is no view.
-  return params.has('left') && has(view.left) && (!view.split || has(view.right));
+  const has = (c: Choice | null) => c !== null && region.scenarios.some(s => s.driver === c.driver && s.slr === c.slr && s.escr === c.escr);
+  if (!has(decodeChoice(params.get('left')))) return false;
+  if (!fields.split.parse(params.get('split'))) return true;
+  // Only an omitted right side means the default. An explicit side must name a real scenario.
+  const right = params.get('right');
+  return has(right === null ? fields.right.parse(null) : decodeChoice(right));
 }
 

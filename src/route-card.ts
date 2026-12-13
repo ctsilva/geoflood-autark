@@ -1,6 +1,7 @@
 // The flood-aware route card: pick a start and an end on the map, and each pane draws two routes on its own
 // scenario, the one that avoids the flood (green) and the shortest in dry weather (grey), with a table of what each
 // meets. The graph search is in routing.ts; this file loads the data, handles the picking and renders the results.
+import { Latest } from '@urban-toolkit/autk-ui';
 import { label } from './catalog';
 import { $, errorText } from './page';
 import type { App } from './page';
@@ -20,6 +21,7 @@ const WEIGHTS = ['depth', 'velocity', 'vulnerability'] as const;
 export class RouteCard {
   /** Which end the next map click sets, if any. */
   private picking: End | null = null;
+  private readonly picks = new Latest();
   /** Counts refresh() calls, so a slow one that was overtaken does not draw over a newer one. */
   private request = 0;
   private graph: Promise<StreetGraph> | null = null;
@@ -54,15 +56,23 @@ export class RouteCard {
 
   /** Set the end being picked to the street vertex nearest the clicked point. */
   async pick(pane: Pane, x: number, y: number) {
+    const end = this.picking;
     const at = pane.lonLatAt(x, y);
-    if (!at || !this.picking) return;
-    const graph = await this.loadGraph();
+    if (!at || !end) return;
+    const current = this.picks.start();
+    let graph: StreetGraph;
+    try {
+      graph = await this.loadGraph();
+    } catch (error) {
+      if (current()) this.showError(error);
+      return;
+    }
+    if (!current()) return;
     const near = nearestNode(graph, at[0], at[1]);
     if (!near || near.distanceM > SNAP_M) {
       $('#route-result').innerHTML = `<p class="hint">No street within ${SNAP_M} m of that point; pick another.</p>`;
       return;
     }
-    const end = this.picking;
     // After the start, go on to the end unless it is set.
     this.setPicking(end === 'from' && !settings.value.to ? 'to' : null);
     this.changed({ [end]: [graph.lon[near.node], graph.lat[near.node]] });
@@ -85,6 +95,7 @@ export class RouteCard {
     }
     try {
       const graph = await this.loadGraph();
+      if (mine !== this.request) return;
       const node = (p: LonLat | null) => p ? nearestNode(graph, p[0], p[1])?.node ?? null : null;
       const from = node(v.from), to = node(v.to);
       const tables: string[] = [];
@@ -104,8 +115,7 @@ export class RouteCard {
       if (mine !== this.request) return;
       $('#route-result').innerHTML = tables.join('') || `<p class="hint">Now pick the ${v.from ? 'end' : 'start'}.</p>`;
     } catch (e) {
-      console.error(e);
-      $('#route-result').innerHTML = `<p class="hint error">Routing failed: ${errorText(e)}</p>`;
+      if (mine === this.request) this.showError(e);
     }
   }
 
@@ -115,6 +125,7 @@ export class RouteCard {
   }
 
   private setPicking(end: End | null) {
+    this.picks.cancel();
     this.picking = end;
     $('#pick-from').classList.toggle('on', end === 'from');
     $('#pick-to').classList.toggle('on', end === 'to');
@@ -123,6 +134,14 @@ export class RouteCard {
       ? `Click the map to set the ${end === 'from' ? 'start' : 'end'} (Esc to cancel). It moves to the nearest street.`
       : 'Pick a start and an end on the map. The green route avoids the streets this scenario floods; the grey one is ' +
         'the shortest route in dry weather. In the split view each side gets its own route.';
+  }
+
+  private showError(error: unknown) {
+    console.error(error);
+    const message = document.createElement('p');
+    message.className = 'hint error';
+    message.textContent = `Routing failed: ${errorText(error)}`;
+    $('#route-result').replaceChildren(message);
   }
 
   private renderWeights() {
