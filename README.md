@@ -58,26 +58,28 @@ a C compiler, and runs the Julia solver too when `julia` is installed.
 
 ### Flood rasters without a tile server
 
-The largest difference from GeoFlood Studio is where the flood rasters become pixels. GeoFlood Studio serves them
-through TiTiler, a tile server that reads each raster, colors it and sends the browser finished images. Here each
-scenario is a Cloud Optimized GeoTIFF (COG): a GeoTIFF stored as small tiles with lower-resolution overviews and an
-index at the start, so a reader can fetch only the tiles on screen with HTTP range requests. Autark's COG reader does
-that in the browser, and the GPU colors the raw values. What follows from it:
+The largest difference from GeoFlood Studio is where the flood values become colors. Both store the rasters as Cloud
+Optimized GeoTIFFs (COGs): GeoTIFFs stored as small tiles with lower-resolution overviews and an index at the start, so
+a reader can fetch only the tiles on screen with HTTP range requests. GeoFlood Studio applies its color maps before
+making the COGs and serves them as image tiles through TiTiler, a tile server (§2.1 and Fig. 1 of the paper). Here each
+scenario's COG keeps the raw values; Autark's COG reader fetches its tiles in the browser, and the GPU colors them.
+What follows from it:
 
 - The whole site is static files. `public/data` can be served from anything that supports range requests and CORS
   (S3, GitHub Pages, Vite's dev server); there is no server process to run or scale.
 - The browser holds the values, not a picture of them. Switching between depth, velocity and vulnerability changes the
   color style of tiles already loaded, and a click reads the exact values at that point from the COG.
-- Colors and thresholds live in `src/styles.ts`, on the client, rather than in tile requests to a server.
+- Colors and thresholds live in `src/styles.ts`, on the client: a ramp changes without making the COGs again.
 - The cost: it needs WebGPU, and Autark reads every band of a source for each tile, which is why the animation frames
   are read six bands at a time (`src/frames.ts`).
 
 ### What Autark does, and what is left to write
 
 The viewer is about 1,900 lines of TypeScript with no framework and no dependency besides Autark (`autk-map`,
-`autk-plot` and `autk-core`), because the hard parts are Autark's. Every map call is in one file, `src/pane.ts` (about
-350 lines), and the one chart is in `src/risk-card.ts`; the rest of the app works with scenarios, longitudes and
-latitudes, never with layers or pixels.
+`autk-plot` and `autk-core`), because the hard parts are Autark's. Every map call (`autk-map`) is in one file, `src/pane.ts`
+(about 350 lines), and the two charts (`autk-plot`) are in `src/risk-card.ts` and `src/depth-chart.ts`; the rest of
+the app works with scenarios, longitudes and latitudes, never with layers or pixels. The view's state, its link and
+the button groups come from `autk-ui`.
 
 | Autark | Calls here |
 | --- | --- |
@@ -114,8 +116,9 @@ to ten views that recreate the NYC figures of the GeoFlood Studio paper: Figures
 vulnerability) and 15 (today and 2080). They use the same places, scenarios and layers, framed by eye from the paper's
 images, and each comes with a note on what to compare. Because the flood results here come from a different model,
 the images resemble the paper's rather than reproduce them, and the notes say what to look for. The ESCR outcomes
-agree with the paper: with ESCR the Baruch Houses and the Con Edison plant stay dry under Sandy at today's sea level,
-in 2050 and in 2080; only the 2100 peak (5.35 m) tops the 5.0 m crest. Figures 8 and 9 are left out
+agree with the paper's: there, with ESCR, the Con Edison plant stays dry under Sandy at today's sea level and in 2080
+(Fig. 15), and the flooding at the Baruch Houses in 2050 is significantly reduced (Fig. 14). Here both stay dry under
+Sandy at today's sea level, in 2050 and in 2080; only the 2100 peak (5.35 m) tops the 5.0 m crest. Figures 8 and 9 are left out
 because their locations cannot be read from the images. The figure views are listed in `scripts/prepare.py`
 (`FIGURES`) and written to the catalog.
 
@@ -182,7 +185,7 @@ the right chart (with ESCR) shows that 447 of them stay dry (the blue part of it
 
 ## Data
 
-GeoFlood Studio's HEC-RAS outputs are not public, so `scripts/prepare.py` makes illustrative scenarios from open data
+GeoFlood Studio's model outputs are not public (the paper offers them from the corresponding author on request), so `scripts/prepare.py` makes illustrative scenarios from open data
 with a small flood model, `scripts/flood-sim.jl` (also in C, `scripts/flood-sim.c`). It solves the local-inertial form of the shallow water equations
 (Bates et al. 2010) with the flux weighting of de Almeida et al. (2012), on a 5 m grid. Buildings are obstacles and
 their roofs drain to the sewer; each run starts with still water on low land already connected to the harbor, so it
@@ -203,7 +206,7 @@ Scenarios (as in GeoFlood Studio's NYC set; Table 4 of the paper):
 | --- | --- |
 | Coastal | The Sandy water levels at the Battery, plus NPCC4 90th percentile sea level rise for 2050 (0.76 m), 2080 (1.47 m) and 2100 (1.91 m), each with and without ESCR |
 | Pluvial | Ida-like rain on the grid (peak hour 3.15 in, the Central Park record; the other hours approximate the event), minus a 1.75 in/h drainage sink, with a constant harbor level |
-| Compound | Sandy surge with the Ida rain at its peak and no drainage (illustrative, as in the paper), at current sea level and with the 2050, 2080 and 2100 rises (as on GeoFlood Studio's site; the paper's Table 4 lists only current), each with and without ESCR |
+| Compound | Sandy surge with the Ida rain at its peak and no drainage (illustrative, as in the paper), at current sea level and with the 2050, 2080 and 2100 rises (as on GeoFlood Studio's site; the paper's Table 4 gives no sea level rise for it), each with and without ESCR |
 
 Vulnerability classes combine the maximum depth D (m) and the maximum velocity V (m/s). They use the stability curves of
 Milanesi, Pilotti & Ranzi (2015) for people, in the form GeoFlood Studio's site prints them
@@ -220,7 +223,8 @@ them:
 | V3 | Children's lives are in danger | h_children(V) < D ≤ h_adults(V) |
 | V4 | Adults' lives are in danger | D > h_adults(V) |
 
-The limit for cars is not published by the paper or the site, so it is the ARR (2019) limit for small cars. The site
+The paper cites Milanesi & Pilotti (2020) for the stability of vehicles but prints no limit, nor does the site, so the
+limit for cars is the ARR (2019) limit for small cars. The site
 also prints a velocity limit that depends on street slope; it is not applied, because how it enters the classes is not
 stated. Checked against 63 points read from the site's own rasters, these rules give the site's class at 59. The four
 misses are two points exactly at the 1.0 m child limit and two shallow points that the site counts as V1 (cars stable)
@@ -344,7 +348,7 @@ locations and scenarios.
 | File | Role |
 | --- | --- |
 | `main.ts` | Startup, the scenario controls, the split view, the animation, the summary, and views in the URL |
-| `src/pane.ts` | One map: imagery, terrain, buildings and their highlights, the protection outline, a scenario's COGs with their GPU color styles, the route and the inspected point. The only module that calls Autark |
+| `src/pane.ts` | One map: imagery, terrain, buildings and their highlights, the protection outline, a scenario's COGs with their GPU color styles, the route and the inspected point. The only module that calls `autk-map` |
 | `src/catalog.ts` | Catalog types, the variables and their bands, and how a choice of driver, sea level and protection finds its scenario |
 | `src/point-card.ts` | The point information card: values at a clicked point in each pane, the human-depth figure or a flat overview map |
 | `src/route-card.ts` | The routing card: picking the ends, loading the street data, drawing the routes and their tables |
