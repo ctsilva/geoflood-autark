@@ -1,0 +1,236 @@
+/*-- scss:defaults --*/
+
+// NYU Brand Colors
+$nyu-purple: #57068c;
+$nyu-light-purple: #8900e1;
+$nyu-dark-gray: #212121;
+$nyu-medium-gray: #6d6d6d;
+$nyu-light-gray: #f0f0f0;
+
+/*-- scss:rules --*/
+
+// Slide customizations
+.reveal {
+  .slides {
+    text-align: left;
+    
+    h1, h2, h3 {
+      color: $nyu-purple;
+    }
+    
+    h1 {
+      font-size: 2.5em;
+    }
+    
+    h2 {
+      font-size: 1.8em;
+      border-bottom: 2px solid $nyu-light-purple;
+      padding-bottom: 0.3em;
+    }
+    
+    h3 {
+      font-size: 1.3em;
+      color: $nyu-dark-gray;
+    }
+
+    // Section-divider slides that set a dark background-color
+    section.has-dark-background {
+      h1, h2 {
+        color: #fff;
+      }
+    }
+    
+    .text-center {
+      text-align: center;
+    }
+    
+    // Tables
+    table {
+      margin: 1em auto;
+      border-collapse: collapse;
+      
+      thead {
+        background-color: $nyu-purple;
+        color: white;
+        
+        th {
+          padding: 0.5em 1em;
+          text-align: left;
+        }
+      }
+      
+      tbody {
+        tr {
+          border-bottom: 1px solid $nyu-light-gray;
+          
+          &:hover {
+            background-color: $nyu-light-gray;
+          }
+        }
+        
+        td {
+          padding: 0.5em 1em;
+        }
+      }
+    }
+    
+    // Callout boxes
+    .callout {
+      margin: 1em 0;
+      padding: 1em;
+      border-left: 4px solid;
+      background-color: $nyu-light-gray;
+      
+      &.callout-tip {
+        border-left-color: #28a745;
+        background-color: #d4edda;
+      }
+      
+      &.callout-warning {
+        border-left-color: #ffc107;
+        background-color: #fff3cd;
+      }
+      
+      &.callout-important {
+        border-left-color: #dc3545;
+        background-color: #f8d7da;
+      }
+      
+      &.callout-note {
+        border-left-color: $nyu-light-purple;
+        background-color: #e7d4f8;
+      }
+    }
+    
+    // Code blocks - Light theme for better projector visibility
+    pre {
+      background-color: #f6f8fa;
+      color: #24292e;
+      padding: 1em;
+      border-radius: 5px;
+      border: 1px solid #e1e4e8;
+
+      code {
+        background-color: transparent;
+        color: inherit;
+        padding: 0;
+      }
+    }
+
+    code {
+      background-color: #f6f8fa;
+      color: #24292e;
+      padding: 0.2em 0.4em;
+      border-radius: 3px;
+      font-size: 0.9em;
+      border: 1px solid #e1e4e8;
+    }
+    
+    // Lists
+    ul, ol {
+      margin-left: 1.5em;
+      
+      li {
+        margin-bottom: 0.5em;
+      }
+    }
+    
+    // Columns
+    .columns {
+      display: flex;
+      gap: 2em;
+    }
+    
+    .column {
+      flex: 0 1 auto;
+    }
+    
+    // Emphasis
+    strong {
+      color: $nyu-purple;
+    }
+    
+    em {
+      color: $nyu-medium-gray;
+    }
+    
+    // Links
+    a {
+      color: $nyu-light-purple;
+      text-decoration: none;
+      
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+  }
+  
+  // Slide numbers
+  .slide-number {
+    color: $nyu-purple;
+    font-size: 0.9em;
+  }
+  
+  // Progress bar
+  .progress {
+    color: $nyu-purple;
+  }
+}
+
+// Title slide
+.reveal .title-slide {
+  text-align: center;
+  
+  h1 {
+    font-size: 3em;
+    margin-bottom: 0.5em;
+  }
+  
+  h2 {
+    border: none;
+    font-size: 1.5em;
+    color: $nyu-medium-gray;
+  }
+  
+  .author, .institute {
+    margin: 0.5em 0;
+  }
+  
+  .date {
+    color: $nyu-medium-gray;
+    font-style: italic;
+  }
+}
+
+// Smaller text option
+.smaller {
+  font-size: 0.9em;
+}
+
+
+// 
+.bg-blue {
+  background-color: #e0f0ff;
+  padding: 1em;
+  border-radius: 8px;
+}
+
+.container-row {
+
+  display: flex;
+  flex-direction: column;
+    
+}
+
+.container-column {
+
+  display: flex;
+  flex-direction: row;
+    
+}
+
+.content {
+
+  display: flex;
+  
+}

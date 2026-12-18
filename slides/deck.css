@@ -1,0 +1,13 @@
+/* Captions under figures, readable code, and full-width diagrams */
+.reveal .caption { display: block; color: #6d6d6d; font-size: 0.6em; text-align: center; margin-top: 0.2em; }
+.reveal pre { font-size: 0.62em; line-height: 1.35; max-height: none; }
+.reveal pre code { max-height: none; }
+.reveal .smaller table { font-size: 0.75em; }
+.reveal .callout { font-size: 0.85em; }
+.reveal img { border-radius: 4px; }
+.reveal .cell-output-display svg { width: 100% !important; max-width: 100% !important; height: auto; max-height: 520px; }
+/* Title slide: a row of logos in place of the affiliation names */
+.reveal .quarto-title-block .quarto-title-affiliation { margin-top: 1.4em; display: flex; justify-content: center; align-items: center; gap: 3em; }
+.reveal .quarto-title-block .quarto-title-affiliation img.tp-logo { height: 105px; width: auto; max-width: none; margin: 0; border-radius: 0; }
+/* Show whole code blocks: no height cap, no scrollbars */
+.reveal div.sourceCode, .reveal div.sourceCode pre, .reveal div.sourceCode pre code { max-height: none !important; overflow: visible !important; }

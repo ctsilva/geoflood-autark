@@ -1,0 +1,838 @@
+---
+title: "GeoFlood in Autark"
+subtitle: "GeoFlood Studio, rebuilt on an open-source urban visualization toolkit"
+author: "Claudio Silva"
+institute: "![NYU Tandon School of Engineering](logos/nyu-tandon.png){.tp-logo} ![VIDA](logos/vida.jpg){.tp-logo} ![OSCUR](logos/oscur.png){.tp-logo}"
+date: "December 18, 2026"
+date-format: long
+format:
+  revealjs:
+    theme: [default, custom.scss]
+    css: [section-dividers.css, deck.css]
+    slide-number: c/t
+    show-slide-number: all
+    hash-type: number
+    logo: vida.jpg
+    width: 1920
+    height: 1080
+    preview-links: auto
+    transition: fade
+    transition-speed: fast
+    code-line-numbers: false
+    highlight-style: github
+    footer: "GeoFlood in Autark · <https://github.com/ctsilva/geoflood-autark>"
+    include-after-body: title-notes.html
+---
+
+## Today
+
+::: {.columns}
+::: {.column width="55%"}
+1. **Why**: what we set out to test
+2. **Side by side**: GeoFlood Studio and GeoFlood in Autark
+3. **How it is built**: flood rasters without a tile server
+4. **Beyond GeoFlood Studio**: animation, routing, buildings at risk
+5. **The data and the model**: open data, an illustrative solver
+6. **How your team can take it forward**
+7. **Live demo**
+:::
+
+::: {.column width="45%"}
+![](../docs/images/split-view.jpg)
+
+[Coastal flooding in 2080 with ESCR (left) and without it (right), by vulnerability class]{.caption}
+:::
+:::
+
+::: notes
+- Thank Yuki: GeoFlood Studio is the reference design. Everything here starts from her team's paper.
+- About 30 minutes of slides, then the live demo. Happy to jump to the demo at any point.
+:::
+
+---
+
+## The starting point: GeoFlood Studio
+
+::: {.columns}
+::: {.column width="55%" .smaller}
+Nolde, Benetti, Law, Duvuru, Bonomelli, Pilotti and Miura,
+*GeoFlood Studio: An Interactive, Model-Agnostic Web Platform for 3D Flood Risk Visualization* (SSRN 7292962)
+
+- **Solver- and region-independent**: GeoTIFF outputs → color maps → COGs → TiTiler
+- Models: **HEC-RAS 2D** (NYC, Oglio River), **PRIMo** (Miami), a **custom SWE model** (Iseo Lake tsunami)
+- NYC runs validated: Sandy water levels vs. USGS high-water marks, RMSE ≈ 10 cm
+- Depth, velocity, **vulnerability**; point info; human-depth and 2D overlays; split view; **animation**
+- **React + CesiumJS** on Cesium Ion; shaped by a user workshop (N = 20)
+:::
+
+::: {.column width="45%"}
+![](../compare/original/layer-vulnerability.png)
+
+[GeoFlood Studio, Sandy with 2050 sea level, East Village]{.caption}
+:::
+:::
+
+::: notes
+- I want to be clear: the design, the scenarios, the vulnerability classes and the ESCR story are all from her team.
+- Paper sections: §2.1 workflow, §2.2.2 architecture (Fig. 1), Table 2 models, Table 4 scenarios, §2.3.1 validation.
+- The question for us was a toolkit question, not a flood question.
+:::
+
+---
+
+## The question we asked
+
+::: {.callout-note}
+## Can an open toolkit carry a real research viewer?
+
+Autark is the OSCUR project's open-source toolkit for urban visual analytics (`autk-map`, `autk-plot`, `autk-core`), on WebGPU.
+GeoFlood Studio is a demanding, well-specified test: 3D terrain and buildings, large rasters, linked views.
+:::
+
+**Ground rules**
+
+- Keep the paper's concepts and vocabulary: same scenarios, layers, classes and colors
+- No server: everything must run from static files
+- When Autark lacks something, **add it to Autark** instead of working around it in the app
+- Everything is open source (MIT), so your team can take it, change it and run it
+
+::: notes
+- This is also a test of Autark. Several features were added to Autark because GeoFlood needed them (setRasterColorStyle, raster identify, the COG reader improvements).
+:::
+
+---
+
+## Autark in one slide
+
+::: {.columns}
+::: {.column width="50%"}
+![](figs/autark-architecture.svg){width=100%}
+
+[Autark's packages: each depends only on `autk-core`]{.caption}
+:::
+
+::: {.column width="50%"}
+- An open-source toolkit for **urban visual analytics** that runs entirely **in the browser**, on WebAssembly and WebGPU, **with no server**
+- The **geographic feature**, with a stable identity, is the contract between packages: a selection on the map or in a chart means the same buildings everywhere
+- Also a complete geographic toolkit: vector and raster layers, map and vector tiles, **cloud-optimized rasters**, terrain, two dozen chart types
+- Used to rebuild published urban systems (Urbane, TaxiVis) and as JupyterGIS's map renderer
+- **GeoFlood uses** `autk-map`, `autk-plot` and `autk-core`
+:::
+:::
+
+::: notes
+- Autark is the OSCUR project's toolkit; the diagram is from our paper on it, now in revision.
+- Four packages, each built on one browser technology: autk-db (DuckDB-WASM, OSM and spatial SQL), autk-compute (GPU analyses), autk-map (the WebGPU map), autk-plot (charts). They depend only on autk-core, never on each other, so an app uses any subset.
+- The key idea is that results are written into features and a feature keeps its identity everywhere. That is why the buildings-at-risk chart and the 3D buildings share one selection with no translation.
+- GeoFlood uses the map and the charts. It does not need the database or the compute engine, because the flood model runs offline and the viewer only reads its results.
+:::
+
+---
+
+## A word on the comparisons
+
+::: {.callout-warning}
+## The water is different, by design
+
+GeoFlood Studio's model outputs are not public (the authors share them on request). GeoFlood in Autark ships with **illustrative** scenarios from a
+small open-data flood model. It is not calibrated or validated. **Compare what each app does, not the water.**
+:::
+
+- In each pair: **GeoFlood Studio on the left, GeoFlood in Autark on the right**, same scenario and camera
+- Screenshots taken in headless Chrome at 1500 × 950, 8 December 2026
+- Cameras come from GeoFlood Studio's preset views, converted to this app's camera
+- Base layers differ: Cesium World Imagery and OSM Buildings vs. Esri World Imagery and OSM footprints extruded by `autk-map`
+- Full-size images are in `compare/original/` and `compare/autark/`
+
+::: notes
+- Say this before showing anything so the comparison is about capabilities.
+- If the team shares their runs, the comparisons become exact: same water on both sides.
+:::
+
+---
+
+## Start-up
+
+![](../compare/pairs/landing.jpg){width=100%}
+
+- GeoFlood Studio opens on a globe; a location, scenario and view come from the panel
+- GeoFlood in Autark opens on Lower Manhattan with a scenario shown, and **every view, including the first, is a link**
+
+::: notes
+- GeoFlood Studio opens on a globe: you pick a region, a scenario and a preset view from the panel.
+- This one opens on Lower Manhattan with a scenario already showing.
+- The address bar always holds the whole view, so any view can be sent as a link. I will use that in the demo.
+:::
+
+---
+
+## Depth, and a clicked point
+
+![](../compare/pairs/layer-depth.jpg){width=100%}
+
+- Both read the values at the clicked point **from the raster itself**
+- At this point GeoFlood Studio reports 1.02 m (V3); the illustrative model leaves it dry
+- The human-depth figure here always shows the clicked point
+
+::: notes
+- Both apps read the values under a click from the flood raster itself.
+- At this point GeoFlood Studio reports 1.02 m, class V3; our open-data model leaves it dry. That is the model, not the viewer.
+- Their human-depth figure starts from a stored depth for each preset view (1.34 m for East Village) and updates on a click; here it always shows the clicked point.
+:::
+
+---
+
+## Vulnerability classes
+
+![](../compare/pairs/layer-vulnerability.jpg){width=100%}
+
+- Same four classes, same colors
+- The rules reproduce the site's class at **59 of 63** points read from GeoFlood Studio's own rasters
+
+::: notes
+- The four misses: two points exactly at the 1.0 m child limit, and two shallow points where the car-stability limit differs (we use ARR 2019 for small cars, since the paper does not publish the car limit).
+- Good question for Yuki: what car limit does the site use, and the slope-dependent velocity limit printed on the background page?
+:::
+
+---
+
+## Layers that stack
+
+![](../compare/pairs/layer-all.jpg){width=100%}
+
+- GeoFlood Studio shows one risk layer at a time
+- Here the layers stack: depth at the bottom, classes on top, partly transparent
+- Switching layers recolors tiles **already in the browser**: no new requests
+
+::: notes
+- In GeoFlood Studio, ticking one risk layer unticks the others.
+- Here they stack: depth at the bottom, velocity and the classes above it, partly transparent.
+- Switching layers changes GPU color styles on tiles already in the browser; nothing is fetched again.
+- The paper measured layer switches of 40 to 590 ms depending on the machine (§3.1.1). I have not benchmarked ours the same way, so I won't compare numbers.
+:::
+
+---
+
+## ESCR on
+
+![](../compare/pairs/escr.jpg){width=100%}
+
+- Both draw the raised park in green (the wall is white there, red here)
+- With ESCR the clicked point is dry in both
+
+::: notes
+- Both draw the raised park in green; the wall is white there and red here.
+- Our ESCR: the OSM park polygons plus the Manhattan shoreline wall from Montgomery St to E 25th St at 5.0 m NAVD88, closed by tie-ins to high ground. Without the tie-ins the water went around the ends of the wall.
+- Their HEC-RAS model raises the DEM and adds a breakline (§2.3.1). Worth asking how they handled the ends.
+:::
+
+---
+
+## Split view
+
+![](../compare/pairs/split.jpg){width=100%}
+
+- GeoFlood Studio: two independent copies of the viewer, each with its own panel
+- Here: one panel sets both sides, and **the two 3D cameras move together**
+
+::: notes
+- GeoFlood Studio's split view is two independent copies of the viewer, each with its own panel.
+- Here one panel sets both sides, and the two cameras follow each other, also in 3D.
+- Autark has a layer swipe, but it clips only the flat map, so this uses two maps.
+:::
+
+---
+
+## Rain only, and compound flooding
+
+![](../compare/pairs/pluvial.jpg){height=400}
+
+![](../compare/pairs/compound.jpg){height=400}
+
+[Top: Ida-like rain, top-down over the Battery. Bottom: Sandy with Ida rain, 2100 sea level]{.caption}
+
+::: notes
+- Top: Ida-like rain, looking straight down over the Battery. The water collects in low streets and underpasses rather than along the shore.
+- Bottom: Sandy's surge with Ida's peak rain at 2100 sea level and no drainage, illustrative as in the paper.
+- The pluvial drainage sink is the same 1.75 in/h design rate the paper uses.
+:::
+
+---
+
+## Street-level views
+
+![](../compare/pairs/street.jpg){height=400}
+
+![](../compare/pairs/bellevue.jpg){height=400}
+
+[Top: the Tin Building, 2080. Bottom: Bellevue Hospital, 2050. Both apps render GeoFlood Studio's eye-level presets]{.caption}
+
+::: notes
+- Both render GeoFlood Studio's eye-level presets: the Tin Building in 2080, and Bellevue Hospital in 2050.
+- The cameras were converted from their presets' position, heading and pitch.
+:::
+
+---
+
+## Major differences between implementations
+
+::: {.columns}
+::: {.column width="50%"}
+### Only in GeoFlood Studio
+
+- **Validated model runs** from three solvers (HEC-RAS 2D, PRIMo, a custom SWE model)
+- Miami, Iseo Lake and the Oglio River
+- Riverine and landslide-tsunami scenarios
+- Runs in any WebGL browser (benchmarked in Safari)
+- A user study behind its design
+:::
+
+::: {.column width="50%"}
+### Only in GeoFlood in Autark
+
+- Animation of the **NYC** scenarios, with depth over time at a point
+- **Flood-aware routing** on OSM streets (the paper's §4.2 outlook)
+- **Buildings at risk**, a chart linked to the 3D buildings
+- Views that recreate the **paper's figures**; saved views
+- Stacked layers; linked 3D split view; flat 2D mode
+- The whole view in the URL
+:::
+:::
+
+::: notes
+- The left column is exactly what we would gain by working together: their model runs and regions.
+- Both have animation: GeoFlood Studio animates the Iseo Lake tsunami (Fig. 10); here the NYC surge is animated.
+:::
+
+---
+
+## Two architectures
+
+![](figs/architectures.svg){width=88% fig-align="center"}
+
+::: {.columns}
+::: {.column width="50%"}
+- Colors are **baked in** before the COGs are made (§2.1); a **tile server** sends images
+:::
+::: {.column width="50%"}
+- The COGs keep the **values**; the browser reads them from **static files** and colors them on the GPU
+:::
+:::
+
+::: notes
+- Both use COGs. The difference is where values become colors: in GeoFlood Studio's preprocessing (§2.1, Fig. 1), or on the GPU in the browser.
+- Everything else follows from that: recoloring without refetching, exact values at a click from the same file, no tile server.
+:::
+
+---
+
+## Flood rasters without a tile server
+
+Both apps store each layer as a **Cloud Optimized GeoTIFF**: small tiles, overviews, an index at the start.
+Here the COG keeps the **raw values**, and the browser fetches only the tiles on screen with HTTP range requests.
+
+::: {.columns}
+::: {.column width="50%"}
+### What follows
+
+- **Static hosting**: no server process; `public/data` can live on S3
+- **The browser holds the values**, not a picture:
+  - switching depth / velocity / class only recolors
+  - a click reads exact values from the COG
+- **Colors live on the client** (`src/styles.ts`): change a ramp without remaking the COGs
+:::
+
+::: {.column width="50%"}
+### Requirements
+
+- Needs **WebGPU** (recent Chrome or Edge)
+- Autark reads every band of a source per tile, so the animation reads frames **six bands at a time** (`src/frames.ts`)
+- A few of the Autark features it uses are in the development version, coming in the next release
+:::
+:::
+
+::: notes
+- What follows from keeping values, not colors, in the COGs:
+- No server to maintain: the data folder can sit on S3 or GitHub Pages.
+- The browser holds the numbers, so recoloring is free and a click reads exact values.
+- The cost: WebGPU only, and Autark reads every band of a source per tile, so animation frames are read six at a time.
+:::
+
+---
+
+## A flood scenario on a 3D map
+
+```{.typescript}
+import { AutkMap, TILE_SOURCES, TERRAIN_TILE_SOURCES, createCogTileSource } from '@urban-toolkit/autk-map';
+
+const map = new AutkMap(canvas, { crs: 'EPSG:3857' });
+await map.init();
+map.setView({ center: { longitude: -73.993, latitude: 40.721 }, zoom: 14.2, pitch: 55, bearing: -29 });
+
+map.loadTiles('basemap', { source: TILE_SOURCES.esriWorldImagery });     // aerial imagery
+map.loadTerrain({ source: TERRAIN_TILE_SOURCES.awsTerrarium });         // 3D terrain
+map.loadCollection('buildings', { collection: buildings,                // OSM footprints, extruded
+                                  sourceCrs: 'EPSG:4326', type: 'buildings' });
+
+// The scenario: one COG, read by range requests, colored on the GPU
+const flood = await createCogTileSource({ files: [{ url: '/data/nyc-coastal-2050.tif' }],
+                                          sampling: 'nearest', attribution: 'Flood model: ...' });
+map.loadTiles('flood', { source: flood, colorStyle: colorStyle('vulnerability', 2) });
+map.draw();
+```
+
+All of this is in `src/pane.ts` (about 350 lines), the **only file that calls the map** (`autk-map`).
+
+::: notes
+- No tile server, no Cesium Ion token, no framework.
+- pane.ts is the only module that calls the map. The charts (autk-plot) and the view state (autk-ui) are the other Autark packages the app uses.
+- The rest of the app works with scenarios and longitudes and latitudes, never layers or pixels.
+:::
+
+---
+
+## Colors and values on the client
+
+::: {.columns}
+::: {.column width="62%"}
+```{.typescript}
+// src/styles.ts: the paper's classes, in the site's colors
+export const CLASSES = [
+  { id: 1, label: 'V1', color: '#ffffbf' },  // people safe, cars stable
+  { id: 2, label: 'V2', color: '#ffc990' },  // cars no longer stable
+  { id: 3, label: 'V3', color: '#fe6666' },  // children in danger
+  { id: 4, label: 'V4', color: '#c7a0e1' },  // adults in danger
+];
+
+// band 2 of the COG, as a step color map on the GPU
+const vulnerability = {
+  expression: ['band', 2], sampling: 'nearest',
+  colorMap: { interpolation: 'step',
+    stops: CLASSES.map(c => ({ value: c.id - 0.5, color: c.color })) },
+};
+```
+:::
+
+::: {.column width="38%"}
+```{.typescript}
+// Show depth instead: recolor, fetch nothing
+map.setRasterColorStyle('flood',
+  colorStyle('depth', 0));
+
+// The exact values under a click
+const [depth, velocity, cls] =
+  await map.identifyRasterTile('flood', x, y);
+```
+
+- Change a color or threshold in one file
+- `setRasterColorStyle` was **added to Autark** for this app
+:::
+:::
+
+::: notes
+- The class colors are the live site's own.
+- The color map is a GPU step function on band 2 of the scenario's COG.
+- setRasterColorStyle was added to Autark for this app: changing a layer or an animation frame recolors without reading the data again.
+- identifyRasterTile returns the three bands at full resolution; that is what the point card shows.
+:::
+
+---
+
+## A chart linked to the 3D buildings
+
+```{.typescript}
+import { AutkPlot, PlotEvent } from '@urban-toolkit/autk-plot';
+
+const plot = new AutkPlot(box, {
+  type: 'barchart',
+  collection: buildings,                       // one feature per building, in the map's order
+  attributes: { axis: ['cls', '@transform'] },
+  transform: { preset: 'binning-1d', options: { reducer: 'count' } },
+  labels: { title: 'Sandy, 2050 sea level', axis: ['', 'Buildings'] },
+  events: [PlotEvent.CLICK, PlotEvent.BRUSH_X],
+});
+
+// Click or brush bars: those buildings turn orange on the map
+plot.events.on(PlotEvent.CLICK, ({ selection }) => map.setSelection('buildings', selection));
+```
+
+The chart's features **are** the buildings, so a selection passes between chart and map with no translation.
+
+::: notes
+- This is the buildings-at-risk card.
+- The chart's features are the buildings themselves, in the order the map draws them, so a selection passes between chart and map as it is.
+- Click a bar or brush across bars and those buildings light up on the map; point at a building and its bar lights up.
+- Linked views like this are what Autark is for.
+:::
+
+---
+
+## The view is a link
+
+```
+#region=nyc&left=coastal.2050&right=coastal.2050.escr&layer=vulnerability&split=1&mode=3d
+ &cam=-73.97700,40.71700,16.10,55.0,20.0&point=-73.97679,40.72368
+```
+
+::: {.columns}
+::: {.column width="45%"}
+- Scenarios, layers, split, 2D/3D, frame, camera, inspected point, route
+- Every change is a history entry: **Back** works
+- **Ten views recreate the paper's figures** (4a, 5a–c, 6, 7, 14, 15), each with a note on what to compare
+- As in Fig. 15: with ESCR the **Con Edison** complex stays dry under Sandy today and in 2080
+- As in Fig. 14: with ESCR the flooding at the **Baruch Houses** (2050) largely disappears
+:::
+
+::: {.column width="55%"}
+![](../docs/images/paper-figure-14.jpg)
+
+[The Fig. 14 view: Baruch Houses, Sandy + 2050 sea level, without and with ESCR]{.caption}
+:::
+:::
+
+::: notes
+- Figures 8 and 9 are left out because the locations cannot be read from the images. Ask Yuki for the coordinates.
+:::
+
+---
+
+## How big is it?
+
+::: {.columns}
+::: {.column width="45%"}
+- About **1,900 lines** of TypeScript
+- No framework; no dependency besides Autark
+- About **thirty** Autark calls: the map in `pane.ts`, charts (`autk-plot`) in two cards, view state from `autk-ui`
+- `npm test`: catalog, URL state, color styles, the human-depth figure, both flood solvers
+:::
+
+::: {.column width="55%" .smaller}
+| File | Role |
+|---|---|
+| `main.ts` | Controls, split view, animation, URL |
+| `src/pane.ts` | One map; **the only module that calls `autk-map`** |
+| `src/catalog.ts` | Scenarios and how a choice finds one |
+| `src/styles.ts` | Colors and legends |
+| `src/point-card.ts` | Point information, human-depth figure |
+| `src/risk-card.ts` | Buildings at risk (`autk-plot`) |
+| `src/route-card.ts`, `src/routing.ts` | Flood-aware routing |
+| `src/state.ts` | The view, as an `autk-ui` state model |
+| `scripts/prepare.py` | Data, model runs, COGs, catalog |
+| `scripts/flood-sim.{jl,c}` | The flood model |
+:::
+:::
+
+::: notes
+- About 1,900 lines of TypeScript, with no framework.
+- Every map call is in src/pane.ts; the rest of the app hands it scenarios, longitudes and latitudes and never touches layers or pixels.
+- The two charts use autk-plot (risk-card.ts, depth-chart.ts), and the view state, its URL and the button groups come from autk-ui.
+- It is small enough to read end to end, which matters for a team taking it over.
+:::
+
+---
+
+## Flood animation, for the NYC surge
+
+::: {.columns}
+::: {.column width="60%"}
+![](../docs/images/animation.jpg)
+:::
+
+::: {.column width="40%"}
+- GeoFlood Studio animates the Iseo Lake tsunami (Fig. 10); here, Sandy's surge
+- Depth every 10 minutes through the night of Sandy
+- Frames are the bands of one COG; stepping changes **only the band the GPU reads**
+- Click the map: a line chart (`autk-plot`) of the depth there in every frame, read from the COG at one pixel
+- Click the chart to jump to that frame
+
+[10 PM on 29 October, five hours in]{.caption}
+:::
+:::
+
+::: notes
+- Depth every 10 minutes of model time, 21:00 to 05:00 UTC on the night of Sandy.
+- The frames are bands of one COG; within a chunk of six the player only changes the band the GPU reads.
+- The depth chart reads one pixel's series straight from the frames COG, with no map.
+- Their Iseo tsunami, at one-second frames, would fit the same format.
+:::
+
+---
+
+## Flood-aware routing
+
+::: {.columns}
+::: {.column width="58%"}
+![](../docs/images/flood-aware-route.jpg)
+:::
+
+::: {.column width="42%"}
+- OSM's drivable streets: **28,372 segments, 585 km**
+- Cost of a metre of street:
+  $1 + w_d \cdot \text{depth} + w_v \cdot \text{speed} + w_c \cdot \text{class}$,
+  closed from V2 up (cars no longer stable)
+- Bellevue Hospital to Grand St, Sandy + 2050:
+  - **shortest**: 3.4 km, 3.0 km in V4 water on the FDR
+  - **flood-aware**: 3.9 km, 170 m of V1 water ≤ 0.24 m
+- In split view, each side routes on its own scenario
+:::
+:::
+
+::: notes
+- The paper's §4.2 names EMS routing and evacuation routes that minimize flood vulnerability as future work; the site also has a hidden /routes page on a grid. This routes on streets.
+:::
+
+---
+
+## Buildings at risk
+
+::: {.columns}
+::: {.column width="60%"}
+![](../docs/images/buildings-at-risk.jpg)
+:::
+
+::: {.column width="40%"}
+- Buildings counted by the worst class of the water at their walls
+- Sandy + 2050: **3,361** of 26,858 buildings get wet, **1,780** in V4
+- With ESCR: 2,593 and 1,332
+- Select the V4 bar without ESCR: **447** of those 1,780 stay dry with it
+:::
+:::
+
+::: notes
+- prepare.py rasterizes each footprint onto the model grid and keeps the worst class and deepest water of the cells it touches and their neighbours. The model raises building cells, so the water is beside them.
+- These numbers come from our illustrative model, not from HEC-RAS.
+:::
+
+---
+
+## Illustrative scenarios from open data
+
+::: {.columns}
+::: {.column width="50%" .smaller}
+| Input | Source |
+|---|---|
+| Ground | USGS 3DEP 1 m DEM (2013), averaged to 5 m |
+| Water level | NOAA, The Battery, Sandy (29–30 Oct 2012) |
+| Sea level rise | NPCC4 90th pct.: 0.76, 1.47, 1.91 m |
+| Rain | Ida-like, peak 3.15 in/h; 1.75 in/h drainage |
+| Buildings | OpenStreetMap, as obstacles |
+| ESCR | OSM parks + shoreline wall at 5.0 m NAVD88, with tie-ins |
+:::
+
+::: {.column width="50%"}
+- Coastal, pluvial and compound scenarios, **as in GeoFlood Studio's NYC set** (Table 4)
+- People: Milanesi et al. (2015), Pilotti et al. (2019), in the form the site's background page prints:
+
+$$h_\text{adults}(V) = \min\!\left(1.4,\ \tfrac{2.809}{V+1.102} - 0.416\right)$$
+$$h_\text{children}(V) = \min\!\left(1.0,\ \tfrac{1.565}{V+0.884} - 0.275\right)$$
+
+- Cars: the paper cites Milanesi & Pilotti (2020) but prints no threshold; here the ARR (2019) small-car limit
+:::
+:::
+
+::: notes
+- This mirrors their Table 4 NYC set: the Battery gauge, NPCC4 90th percentile sea level rise, a 1.75 in/h drainage sink, and a compound case with no drainage.
+- What differs: the open USGS DEM and OSM buildings, and our solver instead of HEC-RAS.
+- The class formulas come from the site's background page. These rules give the site's class at 59 of 63 points read from its rasters.
+:::
+
+---
+
+## A small flood model, twice
+
+::: {.columns}
+::: {.column width="45%"}
+- Local-inertial shallow water (Bates et al. 2010), flux weighting of de Almeida et al. (2012)
+- 5 m grid, 1120 × 1600 cells, Battery to 58th St
+- `flood-sim.jl` (multithreaded) and `flood-sim.c` (no dependencies) **agree to float rounding**
+- Two simulated hours of the rain scenario on an Apple M5: 136 s in C, 77 s in Julia on 4 threads
+- **Not calibrated or validated**
+:::
+
+::: {.column width="55%"}
+```{.julia}
+# Update the land depths of row j from the fluxes,
+# rain and drainage, and keep the maxima
+for i in axes(h, 1)
+    sea[i, j] && continue
+    inflow = qx[i, j] - qx[i+1, j] + qy[i, j] - qy[i, j+1]
+    r  = roof[i, j] ? 0f0 : rain - (h[i, j] > 0 ? sink : 0f0)
+    hn = max(h[i, j] + dt * (inflow / dx + r), 0f0)
+    h[i, j] = hn
+    hn > hmax[i, j] && (hmax[i, j] = hn; tmax[i, j] = now)
+end
+```
+:::
+:::
+
+::: notes
+- The model exists only so the viewer has something to show. It is not a substitute for HEC-RAS or PRIMo.
+- One config file of key-value lines, raw binary grids in and out: easy to swap for anything else.
+:::
+
+---
+
+## The same solver-independent idea, one step shorter
+
+::: {.columns}
+::: {.column width="50%"}
+**1. Write each scenario as a COG**: three float bands (max depth m, max velocity m/s, class 1–4), NaN where dry
+
+```{.bash}
+gdalbuildvrt -separate stack.vrt hmax.tif vmax.tif class.tif
+gdalwarp -t_srs EPSG:3857 -r near -of COG \
+  -co COMPRESS=DEFLATE -co BLOCKSIZE=256 \
+  -co OVERVIEW_RESAMPLING=NEAREST \
+  stack.vrt nyc-coastal-2080-escr.tif
+```
+
+Only depth and velocity? `vulnerability()` in `scripts/prepare.py` computes the classes.
+:::
+
+::: {.column width="50%"}
+**2. Add an entry to `public/data/scenarios.json`**
+
+```{.json}
+{ "id": "nyc-coastal-2080-escr",
+  "driver": "coastal", "slr": "2080", "escr": true,
+  "file": "nyc-coastal-2080-escr.tif",
+  "frames": { "file": "nyc-coastal-2080-frames.tif",
+              "count": 48, "every": 600,
+              "start": "2012-10-29T21:00Z" } }
+```
+
+- `frames` (animation) and `routing` are optional
+- **A new region** (Miami, Iseo, Oglio) is a new entry in `regions`
+- Host the files anywhere with range requests and CORS
+:::
+:::
+
+::: notes
+- This is the most important slide for Yuki's team: HEC-RAS, PRIMo or SWE-model outputs become COGs, one JSON entry each, and the viewer shows them. No code changes.
+- It is the paper's §2.1 workflow without the color-mapping step and without TiTiler.
+- This is also their roadmap's "user-uploaded GeoTIFF scenarios" (§3.2.4, §4.2): a scenario is a COG plus a catalog entry.
+:::
+
+---
+
+## Ways to continue the development
+
+::: {.columns}
+::: {.column width="50%"}
+### Data and science (no TypeScript)
+
+- Put the **HEC-RAS runs** in, and the comparisons become exact
+- Add **Miami** (PRIMo), **Iseo Lake** (the tsunami, as frames) and the **Oglio River**
+- Check the class rules: the car limit, the slope-dependent velocity limit
+- Give the locations of Figures 8 and 9
+:::
+
+::: {.column width="50%"}
+### Features (small, separate modules)
+
+- The paper's roadmap (§4.2): **tooltips** (buildings have them here), **street and neighborhood labels**, a **user guide**, **user-uploaded scenarios**
+- A new card is one file (`src/page.ts` gives it the view and the maps)
+- New map capabilities go **upstream into Autark**, where every OSCUR app gets them
+- `npm test`, `npm run build`, and headless WebGPU screenshots
+:::
+:::
+
+::: {.callout-tip}
+Everything is MIT-licensed: <https://github.com/ctsilva/geoflood-autark>, <https://autarkjs.org/>
+:::
+
+::: notes
+- The paper's availability statement: the production implementation has project-specific deployment components and is not distributed as an open-source package; input formats and analysis scripts are on the CERA Lab's GeoFlood_Studio_Analysis site. This codebase can be the open counterpart, and its catalog could adopt their documented raster format and metadata.
+- Say this as an offer, not a criticism.
+:::
+
+---
+
+## Current status
+
+::: {.columns}
+::: {.column width="55%"}
+### Built on a stable Autark
+
+- The map, its 3D terrain and buildings, tiled imagery and linked charts are **Autark as released**
+- Building this prototype led to a few **improvements in Autark**:
+  - recoloring loaded raster tiles (`setRasterColorStyle`)
+  - reading raster values under a click
+  - reading COGs and coloring their bands on the GPU
+  - linked hover between charts and the map
+- Some of these are still in Autark's **development version**; they will be in the **next release**, and the app will then use the published package
+:::
+
+::: {.column width="45%"}
+### Also good to know
+
+- **autk-ui** (the view in the URL, button groups) is a new companion package, not yet on npm
+- **WebGPU**: recent Chrome or Edge
+- **The flood model is illustrative**; the viewer is the product
+- `npm run prepare-data` rebuilds all the data from public sources in **about an hour**
+:::
+:::
+
+::: notes
+- Autark itself is stable; GeoFlood was a real application, and where it needed something Autark lacked, we added it to Autark instead of working around it in the app.
+- Those additions are in the development version today and go out with the next Autark release. Then the app switches from the development checkout to the published package; nothing in the app has to change.
+- None of this blocks a collaboration: her team can run it today from the development version, with the setup in the README.
+:::
+
+---
+
+## Natural next steps
+
+1. Bring in the **model outputs**: HEC-RAS for NYC and the Oglio, PRIMo for Miami, the Iseo SWE runs
+2. Choose the **features** that matter most to your users: routing, buildings at risk, animation, or others
+3. Align the class rules: how the **car-stability** and **slope-dependent velocity** limits enter the classes
+4. Connect **GISSR**, the rapid flood model on your roadmap, by having it write COGs this viewer reads
+
+::: notes
+- Each of these needs her team's input; the first one unlocks the rest.
+- The model outputs: the paper offers them on request, subject to the original datasets' permissions.
+- Features: the workshop feedback in §3.2.4 is a good guide; ask which of ours they would keep.
+- Class rules: the car limit and the slope-dependent velocity limit are the two places our rules may differ from theirs.
+- GISSR: if it can write a COG with depth (and velocity), the viewer shows it with no code changes.
+:::
+
+## Live demo
+
+`npm run dev` → <http://localhost:5173>
+
+::: notes
+Demo script:
+
+1. Start-up view; switch Depth / Velocity / Vulnerability, then stack them.
+2. Turn ESCR on; open split view (2050 without / with ESCR); orbit the camera: both follow.
+3. Click the Baruch Houses: point card, human-depth figure, 2D overview.
+4. Views menu: Fig. 14, then Fig. 15 (today vs. 2080).
+5. Animate the flood; click the depth chart to jump to a frame.
+6. Buildings at risk: select V4 on the left, look at the right chart.
+7. Route Bellevue Hospital to Grand St at the FDR.
+8. Copy the URL into a new tab: the same view.
+:::
+
+---
+
+## Acknowledgments
+
+::: {.columns}
+::: {.column width="60%"}
+GeoFlood in Autark follows **GeoFlood Studio** by Nolde, Benetti, Law, Duvuru, Bonomelli, Pilotti and Miura.
+
+Developed by the OSCUR team at VIDA-NYU, as part of **OSCUR**, the Open-Source Cyberinfrastructure for Urban Computing project, supported by the National Science Foundation under Awards #2411221, #2411222 and #2411223.
+
+- Code: <https://github.com/ctsilva/geoflood-autark>
+- Autark: <https://autarkjs.org/>
+:::
+
+::: {.column width="40%"}
+![](../docs/images/oscur-logo-gray.png){width=80%}
+:::
+:::
+
+::: notes
+- Thank Yuki and the team.
+- The code is public; offer a follow-up with her team about the model outputs and the raster format.
+:::

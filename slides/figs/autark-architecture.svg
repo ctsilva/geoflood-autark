@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Fig. 3 — Architecture. Column width (3.4 in). viewBox 500 wide → 1 unit ≈ 0.49 pt; 14.5-unit text ≈ 7.1 pt.
+  Dependencies from package.json (5.0.0-rc.3): autk-db, autk-compute, autk-map, autk-plot each depend on autk-core only;
+  @urban-toolkit/autk re-exports all five. Palette as in Fig. 2.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 372" width="500" height="372"
+     font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6B7280"/>
+    </marker>
+    <style>
+      .t    { font-size: 14.5px; fill: #1F2937; }
+      .tb   { font-size: 14.5px; fill: #1F2937; font-weight: bold; }
+      .w    { font-size: 14.5px; fill: #FFFFFF; font-weight: bold; }
+      .wt   { font-size: 14px; fill: #FFFFFF; }
+      .s    { font-size: 14px; fill: #374151; }
+      .side { font-size: 13.5px; fill: #6B7280; font-style: italic; }
+      .mono { font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 14px; fill: #1F2937; }
+      .host { fill: #FFFFFF; stroke: #9CA3AF; stroke-width: 1.2; }
+      .dep  { stroke: #6B7280; stroke-width: 1.3; fill: none; }
+    </style>
+  </defs>
+
+  <!-- Hosts -->
+  <text x="10" y="18" class="side">hosts</text>
+  <g>
+    <rect x="10"  y="26" width="114" height="44" rx="5" class="host"/>
+    <text x="67"  y="44" text-anchor="middle" class="tb">Web app</text>
+    <text x="67"  y="62" text-anchor="middle" class="s">static files</text>
+
+    <rect x="132" y="26" width="114" height="44" rx="5" class="host"/>
+    <text x="189" y="44" text-anchor="middle" class="tb">Observable,</text>
+    <text x="189" y="62" text-anchor="middle" class="s">anywidget</text>
+
+    <rect x="254" y="26" width="114" height="44" rx="5" class="host"/>
+    <text x="311" y="44" text-anchor="middle" class="tb">Jupyter</text>
+    <text x="311" y="62" text-anchor="middle" class="s">pyautark</text>
+
+    <rect x="376" y="26" width="114" height="44" rx="5" class="host"/>
+    <text x="433" y="44" text-anchor="middle" class="tb">JupyterGIS</text>
+    <text x="433" y="62" text-anchor="middle" class="s">map renderer</text>
+  </g>
+  <line x1="250" y1="72" x2="250" y2="86" class="dep" marker-end="url(#a)"/>
+
+  <!-- Umbrella package -->
+  <rect x="10" y="88" width="480" height="28" rx="5" fill="#F3F4F6" stroke="#D1D5DB"/>
+  <text x="22" y="107" class="mono">@urban-toolkit/autk</text>
+  <text x="478" y="107" text-anchor="end" class="s">re-exports every module</text>
+  <line x1="67"  y1="118" x2="67"  y2="130" class="dep" marker-end="url(#a)"/>
+  <line x1="189" y1="118" x2="189" y2="130" class="dep" marker-end="url(#a)"/>
+  <line x1="311" y1="118" x2="311" y2="130" class="dep" marker-end="url(#a)"/>
+  <line x1="433" y1="118" x2="433" y2="130" class="dep" marker-end="url(#a)"/>
+
+  <!-- Functional modules -->
+  <g>
+    <rect x="10" y="132" width="114" height="98" rx="6" fill="#2F6FB3"/>
+    <text x="67" y="152" text-anchor="middle" class="w">autk-db</text>
+    <text x="67" y="174" text-anchor="middle" class="wt">OSM, files</text>
+    <text x="67" y="192" text-anchor="middle" class="wt">spatial SQL</text>
+    <rect x="14" y="202" width="106" height="20" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>
+    <text x="67" y="216.5" text-anchor="middle" class="s">DuckDB-WASM</text>
+
+    <rect x="132" y="132" width="114" height="98" rx="6" fill="#D9822B"/>
+    <text x="189" y="152" text-anchor="middle" class="w">autk-compute</text>
+    <text x="189" y="174" text-anchor="middle" class="wt">per-feature</text>
+    <text x="189" y="192" text-anchor="middle" class="wt">render-based</text>
+    <rect x="136" y="202" width="106" height="20" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>
+    <text x="189" y="216.5" text-anchor="middle" class="s">WebGPU, WGSL</text>
+
+    <rect x="254" y="132" width="114" height="98" rx="6" fill="#2E8B57"/>
+    <text x="311" y="152" text-anchor="middle" class="w">autk-map</text>
+    <text x="311" y="174" text-anchor="middle" class="wt">layers, tiles</text>
+    <text x="311" y="192" text-anchor="middle" class="wt">picking</text>
+    <rect x="258" y="202" width="106" height="20" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>
+    <text x="311" y="216.5" text-anchor="middle" class="s">WebGPU</text>
+
+    <rect x="376" y="132" width="114" height="98" rx="6" fill="#7A4FB0"/>
+    <text x="433" y="152" text-anchor="middle" class="w">autk-plot</text>
+    <text x="433" y="174" text-anchor="middle" class="wt">charts</text>
+    <text x="433" y="192" text-anchor="middle" class="wt">brush, link</text>
+    <rect x="380" y="202" width="106" height="20" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>
+    <text x="433" y="216.5" text-anchor="middle" class="s">D3</text>
+  </g>
+
+  <!-- Each module depends on core only -->
+  <line x1="67"  y1="232" x2="67"  y2="248" class="dep" marker-end="url(#a)"/>
+  <line x1="189" y1="232" x2="189" y2="248" class="dep" marker-end="url(#a)"/>
+  <line x1="311" y1="232" x2="311" y2="248" class="dep" marker-end="url(#a)"/>
+  <line x1="433" y1="232" x2="433" y2="248" class="dep" marker-end="url(#a)"/>
+
+  <!-- Core -->
+  <rect x="10" y="250" width="480" height="62" rx="6" fill="#6B7280"/>
+  <text x="22" y="272" class="w">autk-core</text>
+  <text x="122" y="272" class="wt">feature types · selections · CRS, reprojection</text>
+  <text x="122" y="289" class="wt">triangulation (polygons, lines, buildings, roofs)</text>
+  <text x="122" y="306" class="wt">colormaps · camera · events</text>
+
+  <!-- Browser runtime -->
+  <rect x="10" y="322" width="480" height="42" rx="6" fill="#FFFFFF" stroke="#9CA3AF" stroke-dasharray="4 3"/>
+  <text x="250" y="339" text-anchor="middle" class="tb">browser: WebAssembly · WebGPU · Web Workers</text>
+  <text x="250" y="357" text-anchor="middle" class="s">no server: the application is a set of static files</text>
+</svg>
