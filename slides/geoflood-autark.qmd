@@ -73,7 +73,7 @@ Nolde, Benetti, Law, Duvuru, Bonomelli, Pilotti and Miura,
 :::
 
 ::: notes
-- I want to be clear: the design, the scenarios, the vulnerability classes and the ESCR story are all from her team.
+- The design, the scenarios, the vulnerability classes and the ESCR story all come from her team's work.
 - Paper sections: §2.1 workflow, §2.2.2 architecture (Fig. 1), Table 2 models, Table 4 scenarios, §2.3.1 validation.
 - The question for us was a toolkit question, not a flood question.
 :::
@@ -131,11 +131,11 @@ GeoFlood Studio is a demanding, well-specified test: 3D terrain and buildings, l
 
 ## A word on the comparisons
 
-::: {.callout-warning}
-## The water is different, by design
+::: {.callout-note}
+## About the water
 
-GeoFlood Studio's model outputs are not public (the authors share them on request). GeoFlood in Autark ships with **illustrative** scenarios from a
-small open-data flood model. It is not calibrated or validated. **Compare what each app does, not the water.**
+GeoFlood Studio shows the team's model runs. GeoFlood in Autark ships with **illustrative** scenarios from a small
+open-data flood model, so the water in each pair comes from a different model.
 :::
 
 - In each pair: **GeoFlood Studio on the left, GeoFlood in Autark on the right**, same scenario and camera
@@ -145,7 +145,6 @@ small open-data flood model. It is not calibrated or validated. **Compare what e
 - Full-size images are in `compare/original/` and `compare/autark/`
 
 ::: notes
-- Say this before showing anything so the comparison is about capabilities.
 - If the team shares their runs, the comparisons become exact: same water on both sides.
 :::
 
@@ -176,7 +175,7 @@ small open-data flood model. It is not calibrated or validated. **Compare what e
 
 ::: notes
 - Both apps read the values under a click from the flood raster itself.
-- At this point GeoFlood Studio reports 1.02 m, class V3; our open-data model leaves it dry. That is the model, not the viewer.
+- At this point GeoFlood Studio reports 1.02 m, class V3; our open-data model leaves it dry.
 - Their human-depth figure starts from a stored depth for each preset view (1.34 m for East Village) and updates on a click; here it always shows the clicked point.
 :::
 
@@ -208,7 +207,6 @@ small open-data flood model. It is not calibrated or validated. **Compare what e
 - In GeoFlood Studio, ticking one risk layer unticks the others.
 - Here they stack: depth at the bottom, velocity and the classes above it, partly transparent.
 - Switching layers changes GPU color styles on tiles already in the browser; nothing is fetched again.
-- The paper measured layer switches of 40 to 590 ms depending on the machine (§3.1.1). I have not benchmarked ours the same way, so I won't compare numbers.
 :::
 
 ---
@@ -300,7 +298,7 @@ small open-data flood model. It is not calibrated or validated. **Compare what e
 :::
 
 ::: notes
-- The left column is exactly what we would gain by working together: their model runs and regions.
+- Their model runs and regions would come straight into this viewer.
 - Both have animation: GeoFlood Studio animates the Iseo Lake tsunami (Fig. 10); here the NYC surge is animated.
 :::
 
@@ -666,13 +664,13 @@ end
 :::
 
 ::: notes
-- The model exists only so the viewer has something to show. It is not a substitute for HEC-RAS or PRIMo.
+- The model is here so the viewer has data to show; her team's runs would take its place.
 - One config file of key-value lines, raw binary grids in and out: easy to swap for anything else.
 :::
 
 ---
 
-## The same solver-independent idea, one step shorter
+## How to convert GeoFlood Studio outputs to ours
 
 ::: {.columns}
 ::: {.column width="50%"}
@@ -710,6 +708,7 @@ Only depth and velocity? `vulnerability()` in `scripts/prepare.py` computes the 
 ::: notes
 - This is the most important slide for Yuki's team: HEC-RAS, PRIMo or SWE-model outputs become COGs, one JSON entry each, and the viewer shows them. No code changes.
 - It is the paper's §2.1 workflow without the color-mapping step and without TiTiler.
+- Start from their raw model GeoTIFFs (depth and velocity values), not their published COGs: those hold colors, which cannot be turned back into exact depths.
 - This is also their roadmap's "user-uploaded GeoTIFF scenarios" (§3.2.4, §4.2): a scenario is a COG plus a catalog entry.
 :::
 
@@ -742,8 +741,7 @@ Everything is MIT-licensed: <https://github.com/ctsilva/geoflood-autark>, <https
 :::
 
 ::: notes
-- The paper's availability statement: the production implementation has project-specific deployment components and is not distributed as an open-source package; input formats and analysis scripts are on the CERA Lab's GeoFlood_Studio_Analysis site. This codebase can be the open counterpart, and its catalog could adopt their documented raster format and metadata.
-- Say this as an offer, not a criticism.
+- The catalog could adopt the raster format and metadata documented on the CERA Lab's GeoFlood_Studio_Analysis site.
 :::
 
 ---
@@ -768,7 +766,7 @@ Everything is MIT-licensed: <https://github.com/ctsilva/geoflood-autark>, <https
 
 - **autk-ui** (the view in the URL, button groups) is a new companion package, not yet on npm
 - **WebGPU**: recent Chrome or Edge
-- **The flood model is illustrative**; the viewer is the product
+- **The flood model is illustrative**; her team's runs would take its place
 - `npm run prepare-data` rebuilds all the data from public sources in **about an hour**
 :::
 :::
@@ -776,7 +774,7 @@ Everything is MIT-licensed: <https://github.com/ctsilva/geoflood-autark>, <https
 ::: notes
 - Autark itself is stable; GeoFlood was a real application, and where it needed something Autark lacked, we added it to Autark instead of working around it in the app.
 - Those additions are in the development version today and go out with the next Autark release. Then the app switches from the development checkout to the published package; nothing in the app has to change.
-- None of this blocks a collaboration: her team can run it today from the development version, with the setup in the README.
+- Her team can run it today from the development version, with the setup in the README.
 :::
 
 ---
@@ -789,9 +787,9 @@ Everything is MIT-licensed: <https://github.com/ctsilva/geoflood-autark>, <https
 4. Connect **GISSR**, the rapid flood model on your roadmap, by having it write COGs this viewer reads
 
 ::: notes
-- Each of these needs her team's input; the first one unlocks the rest.
+- Each of these needs her team's input.
 - The model outputs: the paper offers them on request, subject to the original datasets' permissions.
-- Features: the workshop feedback in §3.2.4 is a good guide; ask which of ours they would keep.
+- Features: the workshop feedback in §3.2.4 is a good guide; ask which ones matter most to their users.
 - Class rules: the car limit and the slope-dependent velocity limit are the two places our rules may differ from theirs.
 - GISSR: if it can write a COG with depth (and velocity), the viewer shows it with no code changes.
 :::
@@ -800,17 +798,20 @@ Everything is MIT-licensed: <https://github.com/ctsilva/geoflood-autark>, <https
 
 `npm run dev` → <http://localhost:5173>
 
-::: notes
-Demo script:
+1. **Layers**: switch depth, velocity and vulnerability, then stack them
+2. **ESCR and split view**: 2050 without and with ESCR; orbit the camera, and both sides follow
+3. **Point information**: click the Baruch Houses for values, the human-depth figure and the 2D overview
+4. **The paper's figures**: from the Views menu, Fig. 14, then Fig. 15 (today and 2080)
+5. **Animation**: play the surge; click the depth chart to jump to a frame
+6. **Buildings at risk**: select V4 on the left, then read the right chart
+7. **Routing**: Bellevue Hospital to Grand St at the FDR
+8. **Links**: copy the URL into a new tab, and the same view opens
 
-1. Start-up view; switch Depth / Velocity / Vulnerability, then stack them.
-2. Turn ESCR on; open split view (2050 without / with ESCR); orbit the camera: both follow.
-3. Click the Baruch Houses: point card, human-depth figure, 2D overview.
-4. Views menu: Fig. 14, then Fig. 15 (today vs. 2080).
-5. Animate the flood; click the depth chart to jump to a frame.
-6. Buildings at risk: select V4 on the left, look at the right chart.
-7. Route Bellevue Hospital to Grand St at the FDR.
-8. Copy the URL into a new tab: the same view.
+::: notes
+- Open the app before the talk so the first view is loaded.
+- Step 2: the cameras following each other in 3D is the point to show.
+- Step 6: with ESCR, 447 of the 1,780 buildings in V4 water stay dry.
+- Step 7: the shortest route runs 3.0 km through V4 water on the FDR; the flood-aware route takes the avenues inland.
 :::
 
 ---
