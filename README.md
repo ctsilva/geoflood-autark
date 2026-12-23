@@ -14,13 +14,14 @@ raised parks and the red line its wall and tie-ins.*
 ## Running
 
 Needs a browser with WebGPU (recent Chrome or Edge). Autark is linked from a sibling checkout (`../autark`), because
-the viewer needs two changes that are not in Autark yet, each on a local branch made from upstream `main` (`5a1c91ba`):
-`feat/map-cog-tiles` (the COG reader, GPU raster coloring, `setRasterColorStyle`) and `feat/map-camera-view` (pitch,
-bearing, `getView`, `flyTo`). Neither is pushed, so for now this works only where both branches exist. `autk-ui`, for
-the view's state, its link, the button groups and the guards against late map reads, comes from the same checkout.
-Build Autark with both branches merged, then the app:
+the viewer needs two changes that are still open pull requests:
+[#171](https://github.com/urban-toolkit/autark/pull/171) (the COG reader, GPU raster coloring, `setRasterColorStyle`)
+and [#172](https://github.com/urban-toolkit/autark/pull/172) (pitch, bearing, `getView`, `flyTo`). `autk-ui`, for the
+view's state, its link, the button groups and the guards against late map reads, comes from the same checkout. Build
+Autark with both merged, then the app:
 
-    (cd ../autark && git checkout -b geoflood-next feat/map-cog-tiles && git merge feat/map-camera-view)
+    git clone https://github.com/ctsilva/autark.git ../autark
+    (cd ../autark && git checkout -b geoflood-next origin/feat/map-cog-tiles && git merge --no-edit origin/feat/map-camera-view)
     (cd ../autark && npm ci && for p in core map plot ui; do (cd autk-$p && npm run build) || break; done)
     npm install
     brew install gdal        # once: the GDAL library that the Python bindings compile against
