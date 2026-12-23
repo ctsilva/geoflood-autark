@@ -14,22 +14,20 @@ raised parks and the red line its wall and tie-ins.*
 ## Running
 
 Needs a browser with WebGPU (recent Chrome or Edge). Autark is linked from a sibling checkout (`../autark`), because
-what the viewer uses (the COG reader, GPU raster coloring, raster Identify, `setRasterColorStyle`, and `autk-plot`'s
-linked hover) is not all in the published `5.0.0-rc.3`. The view's state, its link, the button groups and the guards
-against late map reads come from `autk-ui`, a prototype of shared Autark UI utilities, also linked from a sibling
-checkout (`../autark-ui`, commit `bb5b7bd`; not on npm yet). Build both first, then the app:
+the viewer needs two changes that are not in Autark yet, each on a local branch made from upstream `main` (`5a1c91ba`):
+`feat/map-cog-tiles` (the COG reader, GPU raster coloring, `setRasterColorStyle`) and `feat/map-camera-view` (pitch,
+bearing, `getView`, `flyTo`). Neither is pushed, so for now this works only where both branches exist. `autk-ui`, for
+the view's state, its link, the button groups and the guards against late map reads, comes from the same checkout.
+Build Autark with both branches merged, then the app:
 
-    git clone https://github.com/ctsilva/autark.git ../autark
-    (cd ../autark && git checkout 4bfd0b3b && npm install && make build)   # feat/set-raster-color-style
-    git clone https://github.com/ctsilva/autark-ui.git ../autark-ui
-    (cd ../autark-ui && git checkout bb5b7bd && npm ci && npm run build)
+    (cd ../autark && git checkout -b geoflood-next feat/map-cog-tiles && git merge feat/map-camera-view)
+    (cd ../autark && npm ci && for p in core map plot ui; do (cd autk-$p && npm run build) || break; done)
     npm install
     brew install gdal        # once: the GDAL library that the Python bindings compile against
     npm run prepare-data     # once: elevation, buildings, model runs, COGs and the catalog (about an hour)
     npm run dev              # http://localhost:5173
 
-These steps were checked from fresh clones of both repositories. Switch `package.json` to the published version once a
-release has these APIs.
+Switch `package.json` to the published versions once a release has these APIs.
 
 Verification:
 
@@ -85,11 +83,11 @@ the button groups come from `autk-ui`.
 | --- | --- |
 | WebGPU rendering of a map, in 3D over terrain or flat | `new AutkMap`, `init`, `loadTerrain`, `removeTerrain`, `draw` |
 | Basemap and terrain tiles from public sources | `loadTiles` with `TILE_SOURCES`, `loadTerrain` with `TERRAIN_TILE_SOURCES` |
-| GeoJSON as extruded buildings or styled polygons, and a highlighted geometry (the clicked point) | `loadCollection`, `updateRenderInfo`, `setGeometryHighlight` |
+| GeoJSON as extruded buildings or styled polygons, and a highlighted geometry (the clicked point) | `loadCollection`, `updateRenderInfo` |
 | Reading COGs by range requests, with tile caching | `createCogTileSource`, `loadTiles`, `getTileStats` |
 | Coloring raster bands on the GPU, and recoloring loaded tiles | the `colorStyle` of `loadTiles`, `setRasterColorStyle` |
-| Reading raster values at a screen position | `identifyRasterTile` |
-| Camera, picking and view events | `getView`, `setView`, `flyTo`, `screenToLonLat`, `lonLatToScreen`, `MapRuntimeEvent` |
+| Reading raster values at a point | the COG source's `identify` |
+| Camera, picking and view events | `getView`, `setView`, `flyTo`, `screenToLonLat`, `MapEvent.CAMERA` |
 | Highlighting features from elsewhere, hover picking and tooltips | `setSelection`, `style.setHighlightColor`, `setTooltip`, `MapEvent.HOVER` |
 | A chart of the same features, with linked selection and hover (`autk-plot`) | `new AutkPlot` (a `binning-1d` count bar chart), `setSelection`, `setHover`, `PlotEvent.CLICK` and `BRUSH_X` |
 | A time series read from a COG at one pixel, without a map, and charted (`autk-plot`) | the COG source's `identify`, `new AutkPlot` (a `reduce-series` line chart), `setAnnotations`, `PlotEvent.CLICK` |

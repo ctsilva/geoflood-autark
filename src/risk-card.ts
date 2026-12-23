@@ -10,6 +10,7 @@
 // The chart's features are the buildings themselves, in the order of the buildings file the maps draw, so a selection
 // in the chart is a list of building ids the map understands, and the other way round: no translation in between.
 import { AutkPlot, PlotEvent } from '@urban-toolkit/autk-plot';
+import type { AutkId } from '@urban-toolkit/autk-core';
 import type { FeatureCollection, Point } from 'geojson';
 import { label } from './catalog';
 import { $ } from './page';
@@ -106,7 +107,7 @@ export class RiskCard {
   /** Highlight buildings on every chart (but the one the selection came from) and every map. */
   private select(ids: number[], from?: AutkPlot) {
     this.selected = ids;
-    for (const plot of this.plots) if (plot !== from) plot.setSelection(ids);
+    for (const plot of this.plots) if (plot !== from) plot.setSelection(ids as AutkId[]);
     for (const [, pane] of this.app.panes()) pane.selectBuildings(ids);
     $('#risk-selected').textContent = ids.length ? `${ids.length.toLocaleString('en-US')} highlighted on the map` : '';
     $('#clear-risk').hidden = !ids.length;
@@ -118,7 +119,7 @@ export class RiskCard {
     this.hooked.add(pane);
     pane.onBuildingHover(
       // One building is a hairline share of its bar, so light up its whole bar: every building in the same bin.
-      id => this.plots.forEach((plot, i) => plot.setHover(id === null ? [] : this.bins[i]?.members[this.bins[i].cls[id]] ?? [])),
+      id => this.plots.forEach((plot, i) => plot.setHover(id === null ? [] : (this.bins[i]?.members[this.bins[i].cls[id]] ?? []) as AutkId[])),
       id => describe(this.exposure[side], id));
     pane.selectBuildings(this.selected);
   }
@@ -147,6 +148,7 @@ function buildings(exposure: Exposure, atRisk: (i: number) => boolean): FeatureC
     type: 'FeatureCollection',
     features: Array.from(exposure.cls, (cls, i) => ({
       type: 'Feature',
+      autkId: i, // as on the maps
       geometry: { type: 'Point', coordinates: [0, 0] }, // the chart reads only the properties
       properties: { cls: KEYS[cls], atRisk: atRisk(i) ? 'yes' : 'no' },
     })),

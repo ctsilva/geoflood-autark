@@ -1,6 +1,7 @@
-// How each variable is colored on the GPU: a band expression and color stops for autk-map's raster color style,
+// How each variable is colored on the GPU: a band and color stops for autk-map's raster color style,
 // and the matching legend. Change a color here.
 import type { RasterColorStyle } from '@urban-toolkit/autk-map';
+import { ColorMap } from '@urban-toolkit/autk-core';
 import type { ColorHEX } from '@urban-toolkit/autk-core';
 import type { Variable } from './catalog';
 
@@ -34,17 +35,10 @@ export const OVER_ALPHA = '99';
 
 /** The color style for a variable read from band `band` of a scenario COG. */
 export function colorStyle(variable: Variable, band: number, alpha = ALPHA): RasterColorStyle {
-  const expression = ['band', band] as const;
-  if (variable === 'vulnerability') {
-    return {
-      expression, sampling: 'nearest',
-      colorMap: { interpolation: 'step', stops: CLASSES.map(c => ({ value: c.id - 0.5, color: `${c.color}${alpha}` as ColorHEX })) },
-    };
-  }
-  return {
-    expression, sampling: 'nearest',
-    colorMap: { interpolation: 'linear', stops: RAMPS[variable].stops.map(s => ({ ...s, color: `${s.color}${alpha}` as ColorHEX })) },
-  };
+  const color = (hex: ColorHEX) => ({ ...ColorMap.hexToRgb(hex), alpha: parseInt(alpha, 16) / 255 });
+  return variable === 'vulnerability'
+    ? { band, interpolation: 'step', stops: CLASSES.map(c => ({ value: c.id - 0.5, color: color(c.color) })) }
+    : { band, stops: RAMPS[variable].stops.map(s => ({ value: s.value, color: color(s.color) })) };
 }
 
 /** The legend of a variable: the vulnerability classes, or a color ramp with its ticks. */

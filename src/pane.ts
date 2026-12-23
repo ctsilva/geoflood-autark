@@ -11,14 +11,15 @@
 //   loadCollection(type 'buildings'), updateRenderInfo  OSM footprints extruded to their heights
 //   createCogTileSource, loadTiles({ colorStyle })      a flood COG read by HTTP range requests and colored on the GPU
 //   setRasterColorStyle                                 recolor a layer (another variable, the next animation frame)
-//   identifyRasterTile, screenToLonLat, lonLatToScreen  the values under a point
-//   the COG source's identify                           a point's depth in every animation frame, without a map
-//   setGeometryHighlight                                the marker of the inspected point
+//   the COG source's identify                           the values under a point, without a map
+//   screenToLonLat                                      the point under the pointer
 //   style.setHighlightColor, setSelection, setTooltip,
 //   events.on(HOVER)                                    buildings linked to the buildings-at-risk chart
-//   flyTo, events.on(VIEW_CHANGE | POINTER_CLICK)       camera and interaction
-import { AutkMap, MapEvent, MapRuntimeEvent, TERRAIN_TILE_SOURCES, TILE_SOURCES, createCogTileSource } from '@urban-toolkit/autk-map';
-import type { CustomTileSource, MapView } from '@urban-toolkit/autk-map';
+//   getView, flyTo, events.on(CAMERA)                   camera
+import { AutkMap, MapEvent, TERRAIN_TILE_SOURCES, TILE_SOURCES, createCogTileSource } from '@urban-toolkit/autk-map';
+import { EARTH_RADIUS } from '@urban-toolkit/autk-core';
+import type { AutkId } from '@urban-toolkit/autk-core';
+import type { CogTileSource, MapView } from '@urban-toolkit/autk-map';
 import type { FeatureCollection, Geometry } from 'geojson';
 import { BAND } from './catalog';
 import type { Display, Region, Scenario, Variable } from './catalog';
@@ -31,8 +32,8 @@ type RGB = { r: number; g: number; b: number };
 
 /** How long a new flood layer may take to load before the layer it replaces is removed anyway. */
 const SWAP_WAIT_MS = 2500;
-/** Flood tiles kept in memory per layer. */
-const FLOOD_CACHE_BYTES = 128 * 2 ** 20;
+/** Flood tiles kept in memory per layer: about 128 MB for a chunk of animation frames. */
+const FLOOD_TILES = 85;
 const BASEMAP = TILE_SOURCES.esriWorldImagery;
 const HIGHLIGHT = '#f97316';
 const TERRAIN = TERRAIN_TILE_SOURCES.awsTerrarium;
@@ -51,6 +52,7 @@ const LAYER = {
   route: 'route',
   start: 'route-start',
   end: 'route-end',
+  marker: 'marker',
 } as const;
 
 /** The region's default camera: tilted in 3D, straight down in 2D. */
@@ -73,9 +75,13 @@ export class Pane {
   private flood: string[] = [];
   private floodSource: string | null = null;
   private floodBand = 0;
+  private floodCog: CogTileSource | null = null;
   /** Every flood layer on the map: the newest, and older ones that stay until the newest have their tiles. */
   private floodLayers: string[] = [];
   private floodCount = 0;
+  /** Sizes in screen pixels, by layer: Autark's sizes are in map units, so they follow the zoom. */
+  private pixelSizes = new Map<string, { polylinesWidth: number } | { pointSize: number }>();
+  private errorListener: ((message: string) => void) | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.map = new AutkMap(canvas, { crs: 'EPSG:3857', showUi: false });
@@ -84,16 +90,18 @@ export class Pane {
   /** Start the map at `view`, or at the region's default view. */
   async init(region: Region, mode: Mode, view?: MapView) {
     await this.map.init();
-    if (!this.map.isInitialized) throw new Error('This page needs a browser with WebGPU (a recent Chrome or Edge).');
     this.region = region;
     this.mode = mode;
     this.map.setView(view ?? regionView(region, mode));
+    this.map.events.on(MapEvent.CAMERA, () => { for (const id of this.pixelSizes.keys()) this.resize(id); });
     // Highlighted buildings in orange, apart from the blues of the flood.
     this.map.style.setHighlightColor(HIGHLIGHT);
     this.map.loadTiles(LAYER.basemap, { source: BASEMAP });
     if (mode === '3d') this.map.loadTerrain({ source: TERRAIN });
     if (region.buildings) {
       const collection = await fetchGeojson(region.buildings);
+      // The charts and exposure files number the buildings by their place in the file.
+      collection.features.forEach((feature, i) => Object.assign(feature, { autkId: i }));
       this.map.loadCollection(LAYER.buildings, { collection, sourceCrs: 'EPSG:4326', type: 'buildings' });
       this.map.updateRenderInfo(LAYER.buildings, { renderInfo: { color: { r: 226, g: 222, b: 214, alpha: 1 }, opacity: 1 } });
     }
@@ -131,11 +139,18 @@ export class Pane {
     if (this.flood.length === drawn.length && key === this.floodSource) {
       this.flood.forEach((id, i) => this.map.setRasterColorStyle(id, styles[i]));
     } else {
-      const source = await cogSource(file, chunk?.bands);
+      let source: CogTileSource;
+      try {
+        source = await cogSource(file, chunk?.bands);
+      } catch (error) {
+        this.errorListener?.(`${file}: ${error instanceof Error ? error.message : error}`);
+        return;
+      }
       if (mine !== this.request) return;
+      this.floodCog = source;
       this.flood = styles.map(colorStyle => {
         const id = `flood-${++this.floodCount}`;
-        this.map.loadTiles(id, { source, colorStyle, maxCachedBytes: FLOOD_CACHE_BYTES });
+        this.map.loadTiles(id, { source, colorStyle, maxCachedTiles: FLOOD_TILES });
         return id;
       });
       this.floodSource = key;
@@ -154,9 +169,7 @@ export class Pane {
    * frame on screen. A value is null where dry; the result is null when the point is outside the data or the view.
    */
   async valuesAt([lon, lat]: LonLat): Promise<(number | null)[] | null> {
-    const xy = this.map.lonLatToScreen(lon, lat);
-    if (!this.flood.length || !xy) return null;
-    const values = await this.map.identifyRasterTile(this.flood[0], xy[0], xy[1]);
+    const values = await this.floodCog?.identify(lon, lat);
     if (!values) return null;
     return this.animating ? [values[this.floodBand] ?? null] : [...values];
   }
@@ -168,7 +181,7 @@ export class Pane {
 
   /** Circle the inspected point in green, or clear the marker. */
   markPoint(point: LonLat | null) {
-    this.map.setGeometryHighlight(point && circle(point, 9), { sourceCrs: 'EPSG:4326', color: opaque({ r: 20, g: 180, b: 60 }) });
+    outline(this.map, point, 9, { r: 20, g: 180, b: 60 });
   }
 
   /**
@@ -176,17 +189,20 @@ export class Pane {
    * start as a green point and the end as a red one. Replaces what was drawn before; call with nothing to clear.
    */
   showRoute(route?: FeatureCollection | null, shortest?: FeatureCollection | null, start?: LonLat | null, end?: LonLat | null) {
-    for (const id of [LAYER.shortest, LAYER.route, LAYER.start, LAYER.end]) this.removeIfThere(id);
+    for (const id of [LAYER.shortest, LAYER.route, LAYER.start, LAYER.end]) { this.map.removeLayer(id); this.pixelSizes.delete(id); }
     const line = (id: string, collection: FeatureCollection, color: RGB, width: number) => {
       this.map.loadCollection(id, { collection, sourceCrs: 'EPSG:4326', type: 'polylines' });
-      this.map.updateRenderInfo(id, { renderInfo: { color: opaque(color), opacity: 0.95, polylinesWidth: width, sizeUnits: 'pixels' } });
+      this.map.updateRenderInfo(id, { renderInfo: { color: opaque(color), opacity: 0.95 } });
+      this.pixelSizes.set(id, { polylinesWidth: width });
+      this.resize(id);
     };
     const point = (id: string, at: LonLat, color: RGB) => {
       const collection: FeatureCollection = { type: 'FeatureCollection',
         features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...at] } }] };
       this.map.loadCollection(id, { collection, sourceCrs: 'EPSG:4326', type: 'points' });
-      this.map.updateRenderInfo(id, { renderInfo: { color: opaque(color), opacity: 1, pointSize: 7, sizeUnits: 'pixels',
-        strokeColor: { r: 255, g: 255, b: 255, alpha: 1 }, pointStrokeWidth: 2 } });
+      this.map.updateRenderInfo(id, { renderInfo: { color: opaque(color), opacity: 1 } });
+      this.pixelSizes.set(id, { pointSize: 7 });
+      this.resize(id);
     };
     if (shortest) line(LAYER.shortest, shortest, { r: 70, g: 70, b: 70 }, 3);
     if (route) line(LAYER.route, route, GREEN, 6);
@@ -198,7 +214,7 @@ export class Pane {
 
   /** Highlight buildings, by their index in the region's buildings file; [] clears. */
   selectBuildings(ids: number[]) {
-    this.map.setSelection(LAYER.buildings, ids);
+    this.map.setSelection(LAYER.buildings, ids as AutkId[]);
   }
 
   /**
@@ -222,20 +238,25 @@ export class Pane {
 
   /** Called with the new view whenever the user moves the camera (not when the app does). */
   onUserView(listener: (view: MapView) => void) {
-    this.map.events.on(MapRuntimeEvent.VIEW_CHANGE, ({ source }) => {
-      const view = source === 'user' ? this.map.getView() : null;
+    this.map.events.on(MapEvent.CAMERA, ({ source }) => {
+      const view = source === 'pointer' ? this.map.getView() : null;
       if (view) listener(view);
     });
   }
 
   /** Called with the canvas position of each click (not of a drag). */
   onClick(listener: (x: number, y: number) => void) {
-    this.map.events.on(MapRuntimeEvent.POINTER_CLICK, ({ x, y }) => listener(x, y));
+    // The map keeps pointer events to itself, except from listeners on the window; `click` also follows a drag.
+    let down = [0, 0];
+    window.addEventListener('pointerdown', event => { down = [event.clientX, event.clientY]; }, { capture: true });
+    this.canvas.addEventListener('click', event => {
+      if (Math.hypot(event.clientX - down[0], event.clientY - down[1]) < 4) listener(event.offsetX, event.offsetY);
+    });
   }
 
   /** Called when a layer fails to load, such as a missing COG. */
   onError(listener: (message: string) => void) {
-    this.map.events.on(MapRuntimeEvent.LAYER_ERROR, ({ layerId, message }) => listener(`${layerId}: ${message}`));
+    this.errorListener = listener;
   }
 
   setCursor(cursor: string) { this.canvas.style.cursor = cursor; }
@@ -243,6 +264,15 @@ export class Pane {
   destroy() { this.map.destroy(); }
 
   // ---------- internals ----------
+
+  /** Give a layer its size in screen pixels at the current zoom. */
+  private resize(id: string) {
+    const zoom = this.map.getView()?.zoom;
+    if (zoom === undefined) return;
+    const metersPerPixel = 2 * Math.PI * EARTH_RADIUS / (256 * 2 ** zoom);
+    const size = Object.entries(this.pixelSizes.get(id)!).map(([key, pixels]) => [key, pixels * metersPerPixel]);
+    this.map.updateRenderInfo(id, { renderInfo: Object.fromEntries(size) });
+  }
 
   /** Wait until a tile layer has no pending tiles, or SWAP_WAIT_MS. */
   private async tilesIn(id: string) {
@@ -261,24 +291,20 @@ export class Pane {
     if (on === this.protectionShown || !region?.protection) return;
     this.protectionShown = on;
     if (!on) {
-      this.removeIfThere(LAYER.parks);
-      this.removeIfThere(LAYER.wall);
+      this.map.removeLayer(LAYER.parks);
+      this.map.removeLayer(LAYER.wall);
       return;
     }
     const [parks, wall] = await Promise.all([fetchGeojson(region.protection), region.wall ? fetchGeojson(region.wall) : null]);
     if (!this.protectionShown) return; // turned off while loading
     this.map.loadCollection(LAYER.parks, { collection: parks, sourceCrs: 'EPSG:4326', type: 'polygons' });
     this.map.updateRenderInfo(LAYER.parks, { renderInfo: { color: { r: 46, g: 160, b: 67, alpha: 1 }, opacity: 0.55,
-      strokeColor: { r: 30, g: 110, b: 45, alpha: 1 }, borderWidth: 1, showBorders: true } });
+      strokeColor: { r: 30, g: 110, b: 45, alpha: 1 }, showBorders: true } });
     if (wall) {
       this.map.loadCollection(LAYER.wall, { collection: wall, sourceCrs: 'EPSG:4326', type: 'polygons' });
       this.map.updateRenderInfo(LAYER.wall, { renderInfo: { color: opaque(RED), opacity: 0.95,
-        strokeColor: opaque(RED), borderWidth: 2, showBorders: true } });
+        strokeColor: opaque(RED), showBorders: true } });
     }
-  }
-
-  private removeIfThere(id: string) {
-    try { this.map.removeLayer(id); } catch { /* not on the map */ }
   }
 }
 
@@ -299,25 +325,25 @@ export class Overview {
       this.map.loadTiles(LAYER.basemap, { source: BASEMAP });
       this.map.draw();
     }
-    try { this.map.removeLayer('flood'); } catch { /* first time */ }
-    this.map.loadTiles('flood', { source: await cogSource(scenario.file), colorStyle: colorStyle(layer, BAND[layer]) });
-    this.map.setGeometryHighlight(point && circle(point, 120), { sourceCrs: 'EPSG:4326', color: opaque({ r: 220, g: 30, b: 30 }) });
+    const source = await cogSource(scenario.file);
+    this.map.removeLayer('flood');
+    this.map.loadTiles('flood', { source, colorStyle: colorStyle(layer, BAND[layer]) });
+    outline(this.map, point, 120, { r: 220, g: 30, b: 30 });
   }
 }
 
 // ---------- data shared by every map ----------
 
 /** COG sources are opened once per file (or chunk of animation bands) and shared by the panes. */
-const sources = new Map<string, Promise<CustomTileSource>>();
+const sources = new Map<string, Promise<CogTileSource>>();
 
-function cogSource(file: string, bands?: number[]): Promise<CustomTileSource> {
+function cogSource(file: string, bands?: number[]): Promise<CogTileSource> {
   const key = sourceKey(file, bands);
   let source = sources.get(key);
   if (!source) {
     source = createCogTileSource({
       attribution: 'Flood model: illustrative local-inertial runs on USGS 3DEP and NOAA data',
-      files: [{ url: `/data/${file}`, ...(bands === undefined ? {} : { bands }) }],
-      sampling: 'nearest',
+      url: `/data/${file}`, bands,
       maxZoom: 18,
     });
     source.catch(() => sources.delete(key));
@@ -333,7 +359,7 @@ function cogSource(file: string, bands?: number[]): Promise<CustomTileSource> {
 export async function depthSeries(scenario: Scenario, [lon, lat]: LonLat): Promise<number[] | null> {
   if (!scenario.frames) return null;
   const source = await cogSource(scenario.frames.file);
-  const values = await source.identify?.(lon, lat, new AbortController().signal);
+  const values = await source.identify(lon, lat);
   return values ? values.map(v => v ?? 0) : null;
 }
 
@@ -354,6 +380,15 @@ function fetchGeojson(file: string): Promise<FeatureCollection> {
     geojson.set(file, data);
   }
   return data;
+}
+
+/** Draw the marker of an inspected point, or clear it. */
+function outline(map: AutkMap, point: LonLat | null, meters: number, color: RGB) {
+  map.removeLayer(LAYER.marker);
+  if (!point) return;
+  const collection: FeatureCollection = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: circle(point, meters) }] };
+  map.loadCollection(LAYER.marker, { collection, sourceCrs: 'EPSG:4326', type: 'polygons' });
+  map.updateRenderInfo(LAYER.marker, { renderInfo: { color: opaque(color), strokeColor: opaque(color), opacity: 1, showFill: false, showBorders: true } });
 }
 
 /** A circle of `meters` radius around a point, as a GeoJSON polygon in EPSG:4326. */

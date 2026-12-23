@@ -18,7 +18,8 @@
 import type { MapView } from '@urban-toolkit/autk-map';
 import { DRIVER_LABELS, VARIABLES, VARIABLE_LABELS, display, findScenario, label, loadCatalog, options, slrLabel } from './src/catalog';
 import type { Catalog, Driver, Variable } from './src/catalog';
-import { Latest, Opening, bindUrl, segmented, toggles } from '@urban-toolkit/autk-ui';
+import { Latest, Opening, bindUrl } from '@urban-toolkit/autk-ui';
+import { segmented, toggles } from '@urban-toolkit/autk-ui/dom';
 import { $, errorText, setStatus } from './src/page';
 import type { App } from './src/page';
 import { Pane, regionView } from './src/pane';

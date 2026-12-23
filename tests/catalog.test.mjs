@@ -94,15 +94,15 @@ test('editing layers exits animation in one snapshot; an explicit frame in a sav
 });
 
 test('layers over the lowest are drawn partly transparent', () => {
-  assert.match(styles.colorStyle('depth', 0).colorMap.stops[0].color, new RegExp(`${styles.ALPHA}$`));
-  assert.match(styles.colorStyle('vulnerability', 2, styles.OVER_ALPHA).colorMap.stops[0].color, new RegExp(`${styles.OVER_ALPHA}$`));
+  assert.equal(styles.colorStyle('depth', 0).stops[0].color.alpha, parseInt(styles.ALPHA, 16) / 255);
+  assert.equal(styles.colorStyle('vulnerability', 2, styles.OVER_ALPHA).stops[0].color.alpha, parseInt(styles.OVER_ALPHA, 16) / 255);
 });
 
 test('each variable reads its own band and the classes step at their boundaries', () => {
-  assert.deepEqual(styles.colorStyle('velocity', 1).expression, ['band', 1]);
+  assert.equal(styles.colorStyle('velocity', 1).band, 1);
   const vul = styles.colorStyle('vulnerability', 2);
-  assert.equal(vul.colorMap.interpolation, 'step');
-  assert.deepEqual(vul.colorMap.stops.map(s => s.value), [0.5, 1.5, 2.5, 3.5]);
+  assert.equal(vul.interpolation, 'step');
+  assert.deepEqual(vul.stops.map(s => s.value), [0.5, 1.5, 2.5, 3.5]);
 });
 
 test('the human depth figure says where the water reaches', () => {
